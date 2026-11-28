@@ -22,6 +22,7 @@ import { Lane } from './lane.mjs';
 import { Ledger, limitsFrom } from './ledger.mjs';
 import { DEFAULT_DOH, dohResolver } from './dns.mjs';
 import { udpPolicyFrom } from './policy.mjs';
+import { udpRefusalDiagnostics } from './udp-diagnostics.mjs';
 
 export const MAX_UDP_SOCKETS = 128;
 export const MAX_WEBSOCKET_BUFFER = 512 * 1024;
@@ -122,6 +123,7 @@ export async function startGateway({ port = 8787, host = '127.0.0.1', vars = pro
   const cfg = configFrom(vars);
   if (!cfg.secret) throw new Error('TOKEN_SECRET is required');
   const udpPolicy = udpPolicyFrom(vars);
+  const onUdpDiagnostic = udpRefusalDiagnostics({ enabled: vars.UDP_REFUSAL_DIAGNOSTICS === '1', host, log });
   cfg.udp = typeof connectUdp === 'function' && udpPolicy.enabled;
   const limits = limitsFrom(vars);
   const dns = resolver ?? dohResolver(vars.DOH_URL || DEFAULT_DOH);
@@ -183,6 +185,7 @@ export async function startGateway({ port = 8787, host = '127.0.0.1', vars = pro
         connect,
         connectUdp: cfg.udp ? datagram : null,
         udpPolicy,
+        onUdpDiagnostic,
         resolver: dns,
         ledger,
         lane: lane.lane,

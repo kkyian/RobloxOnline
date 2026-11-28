@@ -24,13 +24,13 @@ export function localOptions(env = process.env) {
       TOKEN_SECRET: randomBytes(48).toString('base64url'),
       ALLOWED_ORIGINS: env.ALLOWED_ORIGINS ?? DEFAULT_ORIGINS.join(','),
       UDP_ALLOW_CIDRS: env.UDP_ALLOW_CIDRS ?? DEFAULT_UDP_CIDRS.join(','),
-      UDP_ALLOW_PORTS: env.UDP_ALLOW_PORTS ?? '49152-65535',
+      UDP_ALLOW_PORTS: env.UDP_ALLOW_PORTS ?? '3478,49152-65535',
       LIMIT_RATE: env.LIMIT_RATE ?? '8388608',
       LIMIT_BURST: env.LIMIT_BURST ?? '16777216',
       LIMIT_BYTES: env.LIMIT_BYTES ?? '2147483648',
       LIMIT_UDP_FLOWS: env.LIMIT_UDP_FLOWS ?? '16',
-      LIMIT_UDP_RATE: env.LIMIT_UDP_RATE ?? '128',
-      LIMIT_UDP_BURST: env.LIMIT_UDP_BURST ?? '256',
+      LIMIT_UDP_RATE: env.LIMIT_UDP_RATE ?? '1024',
+      LIMIT_UDP_BURST: env.LIMIT_UDP_BURST ?? '2048',
     },
   };
 }

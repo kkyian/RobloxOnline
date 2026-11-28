@@ -1,0 +1,65 @@
+{
+  "format": 1,
+  "observedOn": "2026-11-28",
+  "scope": "published frontend with local loopback network gateway",
+  "website": "https://kkyian.github.io/RobloxOnline/",
+  "gateway": "http://127.0.0.1:8787",
+  "core": "wasm/vetro_wasm_gfx1.wasm",
+  "robloxVersion": "2.748.1527",
+  "clientModified": false,
+  "browserResultsScope": "Observed failures during gateway diagnosis; automated recovery tests cover the final transport changes. A playable world has not been verified.",
+  "gatewayFixes": {
+    "observedBlockedPort": 3478,
+    "observedGameDatagramLoss": ["send-rate-limit", "receive-rate-limit"],
+    "localUdpPorts": "3478,49152-65535",
+    "localUdpRate": 1024,
+    "localUdpBurst": 2048,
+    "transientUdpRateAndQueueLoss": "drops excess datagrams while preserving the admitted flow for recovery",
+    "publicDestinationDiagnostics": "opt-in, loopback-only, bounded metadata",
+    "tcpLimitDiagnostics": "aggregate controlled cause counters"
+  },
+  "tests": [
+    {
+      "experience": "Crossroads",
+      "placeId": 1818,
+      "transportHandshakeVerified": true,
+      "serverConnectionAccepted": true,
+      "worldLoaded": false,
+      "movementVerified": false,
+      "result": "disconnected",
+      "visibleErrorCode": 256,
+      "clientReason": "Disconnected from game, please reconnect",
+      "freshGatewayPortOrRateLossObserved": false
+    },
+    {
+      "experience": "Steal An Egg",
+      "worldLoaded": false,
+      "movementVerified": false,
+      "result": "connection failed",
+      "visibleErrorCode": 279,
+      "visibleReason": "No response from server",
+      "blockedGameDestinationObserved": true
+    }
+  ],
+  "runtimeObservations": {
+    "playIntegrity": "API_NOT_AVAILABLE",
+    "disconnectCauseEstablished": false,
+    "nativeAndAdbTouchCoordinatesCompared": true,
+    "coordinateMismatchObserved": false,
+    "touchCompatibilityIssueResolved": false
+  },
+  "verification": {
+    "javascriptTestsPassed": 26,
+    "gatewayTestsPassed": 56,
+    "siteMetadataVerified": true,
+    "hostGatewayDnsAndCertificateVerifiedHttpsPassed": true,
+    "gameJoinVerified": false,
+    "gameplayVerified": false
+  },
+  "privacy": {
+    "accountDataIncluded": false,
+    "credentialsIncluded": false,
+    "rawClientLogsIncluded": false,
+    "userSnapshotPublished": false
+  }
+}

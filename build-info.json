@@ -40,7 +40,8 @@
     "hostClockSync": true,
     "guestClockVerified": true,
     "androidHttpsVerified": true,
-    "browserVerification": "assets/provenance/browser-startup-verification.json"
+    "browserVerification": "assets/provenance/browser-startup-verification.json",
+    "gameJoinVerification": "assets/provenance/game-join-verification.json"
   },
   "core": {
     "file": "wasm/vetro_wasm_gfx1.wasm",

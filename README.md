@@ -44,7 +44,9 @@ node scripts/serve.mjs
 Open <http://127.0.0.1:8080/?gateway=http://127.0.0.1:8787> and choose
 **Start Android**, then **Open Roblox**. The gateway listens only on this
 computer. It provides TCP, DNS and UDP; its default UDP destinations are
-Roblox-owned IPv4 networks and ports 49152–65535. Those defaults may not
+Roblox-owned IPv4 networks and ports 3478 and 49152–65535. The local packet
+budget supports 1024 datagrams/second with a 2048-datagram burst across both
+directions; flow, byte and private-address limits still apply. Defaults may not
 cover every game endpoint. See [gateway setup](gateway/README.md) for
 configuration and limits.
 
@@ -67,6 +69,11 @@ the gateway needs a network-capable server. `?net=offline` disables it.
 Roblox gameplay is not verified. The official client can reject emulators
 or devices that fail integrity checks. Preinstalling the app does not remove
 those checks. No client patches or bypasses are included.
+
+The November 28 browser test reached Crossroads' transport handshake and server
+acceptance, then disconnected with error 256. A second game failed with error 279.
+The client also reported Play Integrity unavailable; its role in the disconnect
+has not been established. See the [join test record](assets/provenance/game-join-verification.json).
 
 The site and `build-info.json` report installation, networking and gameplay separately.
 The existence of a published page is not evidence of a playable game.

@@ -25,6 +25,7 @@ export const TICK_MS = 15_000;
 export const UDP_IDLE_MS = 120_000;
 export const UDP_QUEUE_MAX = 64;
 export const UDP_FLOW_QUEUE_MAX = 8;
+const TCP_LIMIT_CAUSES = new Set(['lane-conns', 'session-conns', 'dns', 'disabled', 'session-bytes']);
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -49,8 +50,8 @@ export class Lane {
    * - `ledger`: the session's (methods may be async);
    * - `lane`: index; `laneConns`: TCP connections per lane; `limits`: shown in hello.
    */
-  constructor({ send, close, connect, connectUdp = null, udpPolicy = null, resolver, ledger, lane = 0, laneConns = 32, limits = {}, platform = 'node', now = Date.now, log = (o) => console.log(JSON.stringify(o)), idleMs = IDLE_MS, udpIdleMs = UDP_IDLE_MS, maxLifeMs = LANE_MAX_MS, connectTimeoutMs = CONNECT_TIMEOUT_MS, tickMs = TICK_MS }) {
-    Object.assign(this, { sendRaw: send, closeRaw: close, connect, connectUdp, udpPolicy, resolver, ledger, lane, laneConns, limits, platform, now, log, idleMs, udpIdleMs, maxLifeMs, connectTimeoutMs, tickMs });
+  constructor({ send, close, connect, connectUdp = null, udpPolicy = null, onUdpDiagnostic = null, resolver, ledger, lane = 0, laneConns = 32, limits = {}, platform = 'node', now = Date.now, log = (o) => console.log(JSON.stringify(o)), idleMs = IDLE_MS, udpIdleMs = UDP_IDLE_MS, maxLifeMs = LANE_MAX_MS, connectTimeoutMs = CONNECT_TIMEOUT_MS, tickMs = TICK_MS }) {
+    Object.assign(this, { sendRaw: send, closeRaw: close, connect, connectUdp, udpPolicy, onUdpDiagnostic, resolver, ledger, lane, laneConns, limits, platform, now, log, idleMs, udpIdleMs, maxLifeMs, connectTimeoutMs, tickMs });
     this.conns = new Map();
     this.udpFlows = new Map();
     this.udpQueued = 0;
@@ -61,7 +62,7 @@ export class Lane {
     this.closed = false;
     this.started = now();
     this.timer = null;
-    this.counters = { conns: 0, refused: {}, bytesToRemote: 0, bytesToGuest: 0, dns: 0, udpFlows: 0, udpDatagramsToRemote: 0, udpDatagramsToGuest: 0, udpDropped: 0 };
+    this.counters = { conns: 0, refused: {}, tcpLimitCauses: {}, bytesToRemote: 0, bytesToGuest: 0, dns: 0, udpFlows: 0, udpDatagramsToRemote: 0, udpDatagramsToGuest: 0, udpDropped: 0 };
   }
 
   start() {
@@ -103,11 +104,12 @@ export class Lane {
     const t = this.now();
     if (t - this.started >= this.maxLifeMs) return this.end('expired');
     for (const c of [...this.conns.values()]) if (t - c.last >= this.idleMs) this.drop(c, true, true);
-    for (const c of [...this.udpFlows.values()]) if (t - c.last >= this.udpIdleMs) this.dropUdp(c, 'unreachable');
+    for (const c of [...this.udpFlows.values()]) if (t - c.last >= this.udpIdleMs) this.dropUdp(c, 'unreachable', 'flow-idle');
   }
 
-  refuse(id, reason) {
+  refuse(id, reason, cause = null) {
     this.counters.refused[reason] = (this.counters.refused[reason] ?? 0) + 1;
+    if (reason === 'limit' && TCP_LIMIT_CAUSES.has(cause)) this.counters.tcpLimitCauses[cause] = (this.counters.tcpLimitCauses[cause] ?? 0) + 1;
     this.send(encode.refused(id, reason));
   }
 
@@ -208,22 +210,22 @@ export class Lane {
 
   async open(f) {
     const { id, port } = f;
-    if (this.conns.size >= this.laneConns) return this.refuse(id, 'limit');
+    if (this.conns.size >= this.laneConns) return this.refuse(id, 'limit', 'lane-conns');
     if (!portAllowed(port)) return this.refuse(id, 'port');
     // Reserve the id at once: frames for it may arrive while we resolve.
     const c = { id, state: 'connecting', closed: false, counted: false, socket: null, clientInFlight: 0, outInFlight: 0, writes: Promise.resolve(), shut: false, writeDone: false, readDone: false, last: this.now(), wake: null };
     this.conns.set(id, c);
-    const fail = (reason) => {
+    const fail = (reason, cause = null) => {
       if (c.closed) return;
       this.drop(c, false, false);
-      this.refuse(id, reason);
+      this.refuse(id, reason, cause);
     };
     let ip = f.ip;
     if (f.type === 'connectName') {
       let addrs;
       try {
         const d = await this.ledger.dns();
-        if (!d.ok) return fail('limit');
+        if (!d.ok) return fail('limit', d.reason === 'disabled' ? 'disabled' : d.reason === 'bytes' ? 'session-bytes' : 'dns');
         this.counters.dns++;
         addrs = await resolve4(this.resolver, f.name);
       } catch {
@@ -242,7 +244,7 @@ export class Lane {
       if (l.ok) Promise.resolve(this.ledger.closeConn()).catch(() => {});
       return;
     }
-    if (!l.ok) return fail('limit');
+    if (!l.ok) return fail('limit', l.reason === 'disabled' ? 'disabled' : l.reason === 'bytes' ? 'session-bytes' : 'session-conns');
     c.counted = true;
     try {
       c.socket = this.connect({ hostname: ip, port });
@@ -323,8 +325,13 @@ export class Lane {
     this.send(encode.udpRefused(id, reason));
   }
 
-  dropUdp(c, reason = null) {
+  udpDiagnostic(ip, port, reason) {
+    try { this.onUdpDiagnostic?.({ ip, port, reason }); } catch {}
+  }
+
+  dropUdp(c, reason = null, diagnosticReason = null) {
     if (c.closed) return;
+    if (diagnosticReason) this.udpDiagnostic(c.ip, c.port, diagnosticReason);
     c.closed = true;
     this.udpFlows.delete(c.id);
     try { c.socket?.close(); } catch {}
@@ -338,13 +345,13 @@ export class Lane {
       if (grant.ok) Promise.resolve(this.ledger.closeUdp()).catch(() => {});
       return false;
     }
-    if (!grant.ok) { this.dropUdp(c, grant.reason === 'disabled' ? 'down' : 'limit'); return false; }
+    if (!grant.ok) { this.dropUdp(c, grant.reason === 'disabled' ? 'down' : 'limit', grant.reason === 'udp-flows' ? 'flow-limit' : null); return false; }
     c.counted = true;
     try {
       c.socket = this.connectUdp({
         hostname: c.ip, port: c.port,
         onMessage: (data) => this.udpReceive(c, data),
-        onError: () => this.dropUdp(c, 'unreachable'),
+        onError: () => this.dropUdp(c, 'unreachable', 'socket-unreachable'),
       });
       if (c.closed) { c.socket.close(); return false; }
       await withTimeout(c.socket.opened, this.connectTimeoutMs);
@@ -353,7 +360,8 @@ export class Lane {
       this.counters.udpFlows++;
       return true;
     } catch (error) {
-      this.dropUdp(c, error?.code === 'LIMIT' ? 'limit' : isPlatformError(error) ? 'platform' : 'unreachable');
+      const reason = error?.code === 'LIMIT' ? 'limit' : isPlatformError(error) ? 'platform' : 'unreachable';
+      this.dropUdp(c, reason, reason === 'limit' ? 'flow-limit' : reason === 'unreachable' ? 'socket-unreachable' : null);
       return false;
     }
   }
@@ -364,14 +372,17 @@ export class Lane {
     let c = this.udpFlows.get(f.id);
     if (c && (c.ip !== f.ip || c.port !== f.port)) { this.dropUdp(c, 'address'); return; }
     const why = this.udpPolicy.check(f.ip, f.port);
-    if (why) return this.refuseUdp(f.id, why);
+    if (why) {
+      this.udpDiagnostic(f.ip, f.port, why);
+      return this.refuseUdp(f.id, why);
+    }
     if (!c) {
-      if (this.udpFlows.size >= this.udpFlowLimit) return this.refuseUdp(f.id, 'limit');
+      if (this.udpFlows.size >= this.udpFlowLimit) { this.udpDiagnostic(f.ip, f.port, 'flow-limit'); return this.refuseUdp(f.id, 'limit'); }
       c = { id: f.id, ip: f.ip, port: f.port, state: 'opening', socket: null, closed: false, counted: false, queued: 0, last: this.now(), writes: Promise.resolve(), receives: Promise.resolve() };
       this.udpFlows.set(c.id, c);
       c.ready = this.openUdp(c);
     }
-    if (this.udpQueued >= UDP_QUEUE_MAX || c.queued >= UDP_FLOW_QUEUE_MAX) { this.dropUdp(c, 'limit'); return; }
+    if (this.udpQueued >= UDP_QUEUE_MAX || c.queued >= UDP_FLOW_QUEUE_MAX) { this.counters.udpDropped++; this.udpDiagnostic(c.ip, c.port, 'send-queue-limit'); return; }
     const data = f.data.slice();
     c.queued++;
     this.udpQueued++;
@@ -381,7 +392,12 @@ export class Lane {
       const rate = await this.ledger.udp();
       if (!rate.ok) {
         if (rate.reason === 'disabled') this.end('disabled');
-        else this.dropUdp(c, 'limit');
+        else if (rate.reason === 'udp-rate') {
+          // UDP budget pressure is packet loss, not a permanent refusal of
+          // the destination. Keep the socket so a later retry can recover.
+          this.counters.udpDropped++;
+          this.udpDiagnostic(c.ip, c.port, 'send-rate-limit');
+        } else this.dropUdp(c, 'limit');
         return;
       }
       if (!(await this.spend(data.length)) || c.closed) return;
@@ -390,14 +406,15 @@ export class Lane {
       c.last = this.now();
       this.counters.bytesToRemote += data.length;
       this.counters.udpDatagramsToRemote++;
-    }).catch(() => this.dropUdp(c, 'unreachable')).finally(() => { c.queued--; this.udpQueued--; });
+    }).catch(() => this.dropUdp(c, 'unreachable', 'socket-unreachable')).finally(() => { c.queued--; this.udpQueued--; });
     return c.writes;
   }
 
   udpReceive(c, value) {
     if (this.closed || c.closed || c.state !== 'open') return;
     const data = value instanceof Uint8Array ? value : new Uint8Array(value);
-    if (data.length < 1 || data.length > MAX_UDP || this.udpQueued >= UDP_QUEUE_MAX || c.queued >= UDP_FLOW_QUEUE_MAX) { this.counters.udpDropped++; return; }
+    if (data.length < 1 || data.length > MAX_UDP) { this.counters.udpDropped++; this.udpDiagnostic(c.ip, c.port, 'receive-size-limit'); return; }
+    if (this.udpQueued >= UDP_QUEUE_MAX || c.queued >= UDP_FLOW_QUEUE_MAX) { this.counters.udpDropped++; this.udpDiagnostic(c.ip, c.port, 'receive-queue-limit'); return; }
     const copy = data.slice();
     c.queued++;
     this.udpQueued++;
@@ -406,7 +423,7 @@ export class Lane {
       const rate = await this.ledger.udp();
       if (!rate.ok) {
         if (rate.reason === 'disabled') this.end('disabled');
-        else this.counters.udpDropped++;
+        else { this.counters.udpDropped++; this.udpDiagnostic(c.ip, c.port, 'receive-rate-limit'); }
         return;
       }
       if (!(await this.spend(copy.length)) || c.closed) return;
@@ -414,7 +431,7 @@ export class Lane {
       this.counters.bytesToGuest += copy.length;
       this.counters.udpDatagramsToGuest++;
       this.send(encode.udpRecv(c.id, copy));
-    }).catch(() => this.dropUdp(c, 'unreachable')).finally(() => { c.queued--; this.udpQueued--; });
+    }).catch(() => this.dropUdp(c, 'unreachable', 'socket-unreachable')).finally(() => { c.queued--; this.udpQueued--; });
   }
 
   async dns(id, msg) {

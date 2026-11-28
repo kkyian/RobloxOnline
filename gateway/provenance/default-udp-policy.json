@@ -12,12 +12,31 @@
     "141.193.3.0/24",
     "205.201.62.0/24"
   ],
-  "defaultUdpAllowPorts": "49152-65535",
-  "portSource": "https://en.help.roblox.com/hc/en-us/articles/203312880-General-Connection-Problems",
+  "defaultUdpAllowPorts": "3478,49152-65535",
   "limitations": [
+    "Port 3478 was observed from the authentic client to the listed Roblox network; STUN/TURN is inferred from the IANA registration, not payload inspection.",
     "The documented port range concerns Roblox client ports and does not guarantee all remote game-server ports.",
     "ASN announcements identify network ownership, not every Roblox service or an individual game endpoint.",
     "No private, reserved, multicast or broadcast address is permitted, even when an override allowlist includes it."
   ],
-  "rawAnnouncementResponse": "ripe-AS22697-announced-prefixes.json"
+  "rawAnnouncementResponse": "ripe-AS22697-announced-prefixes.json",
+  "localUdpRate": 1024,
+  "localUdpBurst": 2048,
+  "portSources": [
+    "https://en.help.roblox.com/hc/en-us/articles/203312880-General-Connection-Problems",
+    "https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.xhtml?search=3478"
+  ],
+  "observedClientTraffic": {
+    "date": "2026-11-28",
+    "ownedRobloxUdpPort": 3478,
+    "joinEndpointRateLimit": {
+      "ip": "128.116.97.33",
+      "port": 63623,
+      "reasons": [
+        "send-rate-limit",
+        "receive-rate-limit"
+      ]
+    },
+    "payloadInspected": false
+  }
 }

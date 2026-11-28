@@ -421,7 +421,7 @@ test('idle connections, lane life, kill switch, total bytes; only counters in th
   assert.equal(t.logs.length, 1);
   const log = JSON.stringify(t.logs[0]);
   assert.ok(!/93\.184|example/.test(log), `no destinations in the log: ${log}`);
-  assert.deepEqual(Object.keys(t.logs[0]).sort(), ['bytesToGuest', 'bytesToRemote', 'conns', 'dns', 'event', 'platform', 'reason', 'refused', 'secs', 'udpDatagramsToGuest', 'udpDatagramsToRemote', 'udpDropped', 'udpFlows']);
+  assert.deepEqual(Object.keys(t.logs[0]).sort(), ['bytesToGuest', 'bytesToRemote', 'conns', 'dns', 'event', 'platform', 'reason', 'refused', 'secs', 'tcpLimitCauses', 'udpDatagramsToGuest', 'udpDatagramsToRemote', 'udpDropped', 'udpFlows']);
 
   let on = true;
   const k = lane({ ledger: new Ledger(DEFAULT_LIMITS, { enabled: () => on }) });
@@ -438,6 +438,51 @@ test('idle connections, lane life, kill switch, total bytes; only counters in th
   b.opened[0].s.push(new Uint8Array(GRANT));
   await until(() => b.ws.closed, 'total bytes');
   assert.equal(b.texts().at(-1).reason, 'limit-bytes');
+});
+
+test('TCP limit counters distinguish lane and shared-session admission without destinations', async () => {
+  const laneFull = lane({ laneConns: 1 });
+  await laneFull.msg(encode.connect(1, '93.184.215.14', 443));
+  await laneFull.msg(encode.connect(2, '93.184.215.14', 443));
+  assert.deepEqual(laneFull.l.counters.tcpLimitCauses, { 'lane-conns': 1 });
+  assert.equal(laneFull.frames().at(-1).reason, 'limit');
+  laneFull.l.end('done');
+
+  const shared = new Ledger({ ...DEFAULT_LIMITS, conns: 2 });
+  const a = lane({ ledger: shared, laneConns: 4 });
+  const b = lane({ ledger: shared, laneConns: 4 });
+  await a.msg(encode.connect(1, '93.184.215.14', 443));
+  await b.msg(encode.connect(1, '93.184.215.14', 443));
+  await b.msg(encode.connect(2, '93.184.215.14', 443));
+  assert.equal(b.l.conns.size, 1);
+  assert.deepEqual(b.l.counters.tcpLimitCauses, { 'session-conns': 1 });
+  a.l.end('done'); b.l.end('done');
+  assert.equal(shared.counters().conns, 0);
+  assert(!JSON.stringify(b.logs[0]).includes('93.184.215.14'));
+});
+
+test('TCP limit counters distinguish DNS, disabled and byte budgets with bounded cause keys', async () => {
+  for (const [ledgerReason, expected] of [['dns', 'dns'], ['disabled', 'disabled'], ['bytes', 'session-bytes']]) {
+    const ledger = new Ledger();
+    ledger.dns = () => ({ ok: false, reason: ledgerReason });
+    const t = lane({ ledger });
+    await t.msg(encode.connectName(1, 'not-resolved.example', 443));
+    assert.deepEqual(t.l.counters.tcpLimitCauses, { [expected]: 1 });
+    assert.equal(t.frames().at(-1).reason, 'limit');
+    assert.equal(t.opened.length, 0);
+    t.l.end('done');
+    assert(!JSON.stringify(t.logs[0]).includes('not-resolved'));
+  }
+  for (const [ledgerReason, expected] of [['disabled', 'disabled'], ['bytes', 'session-bytes']]) {
+    const ledger = new Ledger();
+    ledger.openConn = () => ({ ok: false, reason: ledgerReason });
+    const t = lane({ ledger });
+    await t.msg(encode.connect(1, '93.184.215.14', 443));
+    assert.deepEqual(t.l.counters.tcpLimitCauses, { [expected]: 1 });
+    t.l.refuse(2, 'limit', 'unrecognized-input-must-not-become-a-counter');
+    assert.deepEqual(t.l.counters.tcpLimitCauses, { [expected]: 1 });
+    t.l.end('done');
+  }
 });
 
 test('DNS through the lane', async () => {

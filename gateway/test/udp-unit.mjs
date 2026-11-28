@@ -1,5 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import './udp-diagnostics.mjs';
+import './local-defaults.mjs';
 import { decode, encode, HEADER, MAX_UDP, OP } from '../src/protocol.mjs';
 import { BLOCKED, udpPolicyFrom } from '../src/policy.mjs';
 import { DEFAULT_LIMITS, Ledger, limitsFrom } from '../src/ledger.mjs';
@@ -150,7 +152,7 @@ test('UDP datagram boundaries, receive sizes, explicit close, and idle cleanup',
   t.l.end('done');
 });
 
-test('session flow limit is shared across lanes; rate and lane termination release sockets', async () => {
+test('session flow limit is shared across lanes; transient rate loss preserves the admitted flow', async () => {
   const ledger = new Ledger({ ...DEFAULT_LIMITS, udpFlows: 1, udpRate: 1, udpBurst: 1 });
   const a = setup({ ledger });
   const b = setup({ ledger, lane: 1 });
@@ -159,10 +161,132 @@ test('session flow limit is shared across lanes; rate and lane termination relea
   assert.equal(b.frames().at(-1).reason, 'limit');
   assert.equal(b.sockets.length, 0);
   await a.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(3)));
-  assert.equal(a.frames().at(-1).reason, 'limit');
-  assert.ok(a.sockets[0].closed);
-  assert.equal(ledger.counters().udpFlows, 0);
+  assert.equal(a.frames().some((frame) => frame.type === 'udpRefused'), false);
+  assert.equal(a.sockets[0].closed, false);
+  assert.equal(a.l.counters.udpDropped, 1);
+  assert.equal(ledger.counters().udpFlows, 1);
   a.l.end('done'); b.l.end('done');
+  assert.equal(ledger.counters().udpFlows, 0);
+});
+
+test('transient UDP rate loss recovers after refill on the same socket without refusing the target', async () => {
+  let now = 0;
+  const ledger = new Ledger({ ...DEFAULT_LIMITS, udpRate: 2, udpBurst: 2 }, { now: () => now });
+  const t = setup({ ledger, now: () => now });
+  await t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(1)));
+  await t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(2)));
+  const flow = t.l.udpFlows.get(1), socket = t.sockets[0];
+  for (let n = 0; n < 20; n++) await t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(3)));
+  assert.equal(t.l.counters.udpDropped, 20);
+  assert.equal(t.frames().some((frame) => frame.type === 'udpRefused'), false);
+  assert.equal(t.l.udpFlows.get(1), flow);
+  assert.equal(t.l.udpQueued, 0); assert.equal(flow.queued, 0);
+  assert.equal(socket.closed, false); assert.equal(t.sockets.length, 1);
+  now = 500;
+  await t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(255)));
+  assert.deepEqual(socket.written, [Uint8Array.of(1), Uint8Array.of(2), Uint8Array.of(255)]);
+  assert.equal(t.l.udpFlows.get(1), flow);
+  await t.msg(encode.udpClose(1));
+  assert.equal(socket.closed, true);
+  assert.equal(ledger.counters().udpFlows, 0);
+  t.l.end('done');
+});
+
+function delayedUdpSender({ firstImmediate = false } = {}) {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const sockets = [];
+  const connectUdp = () => {
+    const index = sockets.length;
+    const socket = {
+      closed: false, started: 0, written: [], opened: Promise.resolve({}),
+      async send(data) {
+        this.started++;
+        if (!(firstImmediate && index === 0)) await gate;
+        this.written.push(data.slice());
+      },
+      close() { this.closed = true; },
+    };
+    sockets.push(socket);
+    return socket;
+  };
+  return { connectUdp, sockets, release };
+}
+
+test('a full per-flow UDP send queue drops only excess packets and recovers on the same socket', async () => {
+  const delayed = delayedUdpSender();
+  const t = setup({ connectUdp: delayed.connectUdp });
+  const pending = [t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(1)))];
+  try {
+    await until(() => delayed.sockets[0]?.started === 1);
+    for (let n = 1; n < UDP_FLOW_QUEUE_MAX; n++) pending.push(t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(2))));
+    const flow = t.l.udpFlows.get(1), socket = delayed.sockets[0];
+    assert.equal(flow.queued, UDP_FLOW_QUEUE_MAX);
+    t.l.udpSend({ id: 1, ip: IP, port: PORT, data: { slice() { throw new Error('an excess datagram must not be copied'); } } });
+    assert.equal(t.l.counters.udpDropped, 1);
+    assert.equal(flow.queued, UDP_FLOW_QUEUE_MAX);
+    assert.equal(t.l.udpFlows.get(1), flow);
+    assert.equal(socket.closed, false);
+    assert.equal(t.frames().some((frame) => frame.type === 'udpRefused'), false);
+    delayed.release(); await Promise.all(pending);
+    await t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(255)));
+    assert.equal(delayed.sockets.length, 1);
+    assert.equal(socket.written.length, UDP_FLOW_QUEUE_MAX + 1);
+    assert.deepEqual(socket.written.at(-1), Uint8Array.of(255));
+    assert.equal(t.l.udpQueued, 0); assert.equal(flow.queued, 0);
+    await t.msg(encode.udpClose(1));
+    assert.equal(socket.closed, true); assert.equal(t.ledger.counters().udpFlows, 0);
+  } finally { delayed.release(); t.l.end('done'); await Promise.allSettled(pending); }
+});
+
+test('a full shared UDP send queue preserves existing flows and releases all queued work', async () => {
+  const delayed = delayedUdpSender({ firstImmediate: true });
+  const t = setup({ connectUdp: delayed.connectUdp });
+  await t.msg(encode.udpSend(99, IP, PORT, Uint8Array.of(1)));
+  const flow = t.l.udpFlows.get(99), controlSocket = delayed.sockets[0];
+  const pending = [];
+  try {
+    for (let id = 1; id <= UDP_QUEUE_MAX / UDP_FLOW_QUEUE_MAX; id++) {
+      for (let n = 0; n < UDP_FLOW_QUEUE_MAX; n++) pending.push(t.msg(encode.udpSend(id, IP, PORT, Uint8Array.of(2))));
+    }
+    assert.equal(t.l.udpQueued, UDP_QUEUE_MAX);
+    assert.equal(flow.queued, 0);
+    t.l.udpSend({ id: 99, ip: IP, port: PORT, data: { slice() { throw new Error('an excess datagram must not be copied'); } } });
+    assert.equal(t.l.counters.udpDropped, 1);
+    assert.equal(t.l.udpQueued, UDP_QUEUE_MAX);
+    assert.equal(t.l.udpFlows.get(99), flow);
+    assert.equal(controlSocket.closed, false);
+    assert.equal(t.frames().some((frame) => frame.type === 'udpRefused'), false);
+    delayed.release(); await Promise.all(pending);
+    await t.msg(encode.udpSend(99, IP, PORT, Uint8Array.of(255)));
+    assert.deepEqual(controlSocket.written, [Uint8Array.of(1), Uint8Array.of(255)]);
+    assert.equal(delayed.sockets.length, UDP_QUEUE_MAX / UDP_FLOW_QUEUE_MAX + 1);
+    assert.equal(t.l.udpQueued, 0);
+    assert([...t.l.udpFlows.values()].every((item) => item.queued === 0));
+  } finally { delayed.release(); t.l.end('done'); await Promise.allSettled(pending); }
+  assert(delayed.sockets.every((socket) => socket.closed));
+  assert.equal(t.ledger.counters().udpFlows, 0);
+});
+
+test('flows retained after UDP packet loss still close on kill switch or ended byte budget', async () => {
+  for (const ending of ['disabled', 'bytes']) {
+    let enabled = true;
+    const ledger = new Ledger({ ...DEFAULT_LIMITS, udpRate: 1, udpBurst: 1 }, { now: () => 0, enabled: () => enabled });
+    const t = setup({ ledger, now: () => 0 });
+    await t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(1)));
+    await t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(2)));
+    assert.equal(t.sockets[0].closed, false);
+    assert.equal(t.frames().some((frame) => frame.type === 'udpRefused'), false);
+    if (ending === 'disabled') enabled = false;
+    else ledger.state.ended = 'bytes';
+    await t.msg(encode.udpSend(1, IP, PORT, Uint8Array.of(3)));
+    assert.equal(t.sockets[0].closed, true);
+    assert.equal(ledger.counters().udpFlows, 0);
+    assert.equal(t.l.udpQueued, 0);
+    if (ending === 'disabled') assert.equal(t.l.closed, true);
+    else assert.equal(t.frames().at(-1).reason, 'limit');
+    t.l.end('done');
+  }
 });
 
 test('pending UDP sends and receives stay bounded', async () => {
