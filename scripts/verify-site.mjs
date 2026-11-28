@@ -1,0 +1,68 @@
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { resolve, dirname, join, posix } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import assert from 'node:assert/strict';
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const json = async (path) => JSON.parse(await readFile(join(root,path),'utf8'));
+const build = await json('build-info.json');
+assert.equal(build.androidBootVerified,true,'Android boot has not been verified');
+assert.equal(build.roblox.preinstalledSnapshot,true,'The published image must already contain Roblox');
+assert.equal(build.roblox.installationVerified,true,'Roblox installation has not been verified');
+assert.equal(build.roblox.package, 'com.roblox.client');
+assert.equal(build.roblox.sha256, '6674ca356ed366c3b30f03112c859422e22cb436c850a48a04b6598f35fad786');
+const provenance = await json('assets/provenance/roblox-verification.json');
+assert.equal(provenance.apksignerExit,0);
+assert.equal(provenance.allSignersAuthorizedByRoblox,true);
+assert.equal(provenance.sha256,build.roblox.sha256);
+const wasm = await readFile(join(root,'wasm/vetro_wasm.wasm'));
+assert(WebAssembly.validate(wasm), 'Invalid emulator WebAssembly');
+assert.equal(createHash('sha256').update(wasm).digest('hex'),'e670d3077af3e33efc51f80e781d718096feee2f56c59301826f775e3949f197');
+const index = await json('assets/asset-index.json');
+assert.equal(index.format,'pages-chunk-assets');
+assert.equal(index.version,1);
+assert.equal(index.files['roblox/Roblox.apk'].sha256,build.roblox.sha256);
+assert.equal(index.files['roblox/Roblox.apk'].size,build.roblox.size);
+const hint = await json('app/android-prebuilt.json');
+const manifestPath = posix.normalize(posix.join('app',hint.manifest));
+const mapPath = posix.join(posix.dirname(manifestPath),'web/disk.json');
+const layout = await json(mapPath);
+for (const file of layout.files) {
+  const virtualPath = posix.normalize(posix.join(posix.dirname(mapPath),file.path)).replace(/^assets\//,'');
+  assert(index.files[virtualPath],`Missing Android disk file: ${virtualPath}`);
+  assert.equal(index.files[virtualPath].size,file.size,`Wrong Android disk size: ${virtualPath}`);
+  assert.equal(index.files[virtualPath].sha256,file.sha256,`Wrong Android disk digest: ${virtualPath}`);
+}
+const snapshotPath = posix.join(posix.dirname(manifestPath),'snapshots',hint.key+'.snap').replace(/^assets\//,'');
+assert.equal(index.files[snapshotPath].sha256,hint.sha256,'Snapshot hint does not match packaged state');
+for (const [path,file] of Object.entries(index.files)) {
+  assert.equal(file.chunks.length,Math.ceil(file.size/file.chunkSize),`Wrong chunk count: ${path}`);
+  for (const id of file.chunks) {
+    if (id === null) continue;
+    const object=index.objects[id];
+    assert(object,`Missing object: ${id}`);
+    assert(Number.isInteger(object.shard) && index.shards[object.shard],`Unknown shard: ${id}`);
+    assert(/^[a-f0-9]{64}$/.test(id),`Bad object digest: ${id}`);
+    assert(!object.path.includes('..'),`Unsafe object path: ${id}`);
+  }
+}
+for (const url of index.shards) assert(url.startsWith('https://kkyian.github.io/browser-android-assets-'),`Unexpected asset origin: ${url}`);
+async function checkScripts(directory) {
+  for (const name of await readdir(join(root,directory))) {
+    const path=join(directory,name);
+    const info=await stat(join(root,path));
+    if(info.isDirectory()) await checkScripts(path);
+    else if(name.endsWith('.mjs')) {
+      const result=spawnSync(process.execPath,['--check',join(root,path)],{encoding:'utf8'});
+      assert.equal(result.status,0,`${path}: ${result.stderr}`);
+    }
+  }
+}
+await checkScripts('app');
+await checkScripts('node');
+for(const path of ['site.mjs','scripts/serve.mjs']) {
+  const result=spawnSync(process.execPath,['--check',join(root,path)],{encoding:'utf8'});
+  assert.equal(result.status,0,`${path}: ${result.stderr}`);
+}
+console.log(`Verified emulator, signed Roblox metadata, and ${Object.keys(index.files).length} large files across ${index.shards.length} static asset sites.`);

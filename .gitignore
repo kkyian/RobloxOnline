@@ -1,0 +1,8 @@
+node_modules/
+_site/
+.DS_Store
+*.log
+*.snap
+/assets/roblox/Roblox.apk
+__pycache__/
+.local-build/

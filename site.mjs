@@ -1,0 +1,49 @@
+const $ = (id) => document.getElementById(id);
+const frame = $('android-frame');
+let packageInfo = null;
+
+const simd = Uint8Array.of(0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11);
+const tail = Uint8Array.of(0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,6,1,4,0,18,0,11);
+const supported = typeof WebAssembly === 'object' && WebAssembly.validate(simd) && WebAssembly.validate(tail) && typeof Worker === 'function';
+if (supported) {
+  $('start').disabled = false;
+  $('start').textContent = 'Start Android';
+  $('browser-message').textContent = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent) ? 'A desktop computer is recommended. Phones and tablets may run out of memory.' : 'Your browser supports the required WebAssembly features.';
+} else {
+  $('start').textContent = 'Browser unsupported';
+  $('browser-message').textContent = 'Open this page in an up-to-date desktop Chrome or Edge.';
+}
+
+async function loadPackageInfo() { try {
+  const response = await fetch('build-info.json', { cache: 'no-cache' });
+  if (!response.ok) throw new Error(`Build information unavailable (${response.status})`);
+  packageInfo = await response.json();
+  $('package-description').textContent = packageInfo.roblox?.included ? `Roblox ${packageInfo.roblox.version} is included. Android and the app stay in this browser’s local storage.` : 'No Roblox package is included in this build.';
+} catch (error) {
+  $('package-description').textContent = error.message;
+} }
+loadPackageInfo();
+
+$('start').addEventListener('click', () => {
+  $('start-panel').hidden = true;
+  $('player').hidden = false;
+  frame.src = new URL('app/', location.href).href;
+});
+function send(action) {
+  frame.contentWindow?.postMessage({ source: 'browser-android-shell', action }, location.origin);
+}
+$('save-state').addEventListener('click', () => send('save'));
+$('open-roblox').addEventListener('click', () => send('open-roblox'));
+$('fullscreen').addEventListener('click', async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await $('player').requestFullscreen();
+  } catch { $('device-status').textContent = 'Use your browser’s fullscreen command.'; }
+});
+window.addEventListener('message', (event) => {
+  if (event.origin !== location.origin || event.source !== frame.contentWindow || event.data?.source !== 'browser-android-runtime') return;
+  const data = event.data;
+  if (typeof data.text === 'string') $('device-status').textContent = data.text;
+  if (data.ready) $('save-state').disabled = false;
+  if (data.robloxInstalled) $('open-roblox').disabled = false;
+});

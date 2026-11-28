@@ -1,5 +1,76 @@
 # RobloxOnline
 
-Android running locally in a browser using Vetro ARM64 WebAssembly, with the unmodified Roblox Android application included. The static deployment uses GitHub Pages.
+A static website that runs an ARM64 Android 15 system in a browser using
+Vetro and WebAssembly. Android executes on the visitor's computer. There
+is no remote Android instance, video streaming service, or installation of
+a native emulator on the visitor's computer.
 
-Android boot, Roblox installation and app launch have been verified locally. Guest internet and Roblox gameplay are not available in this build.
+## Run it
+
+Open the published page in current desktop Chrome or Edge and choose
+**Start Android**. Use a computer with at least 8 GB of RAM and several GB
+of free browser storage. The first launch downloads a large system image;
+later launches resume from the snapshot stored in OPFS.
+
+The bundled Roblox application is `com.roblox.client`, version
+`2.748.1527`. Its original APK signatures were checked with Android's
+`apksigner` against the certificate fingerprints published by Roblox at
+<https://www.roblox.com/.well-known/assetlinks.json>.
+
+APK SHA-256:
+
+```text
+6674ca356ed366c3b30f03112c859422e22cb436c850a48a04b6598f35fad786
+```
+
+## Current limitations
+
+The Android guest has no direct internet connection in this static build.
+Browsers do not expose arbitrary TCP or UDP sockets to an emulated operating
+system. Guest networking would require a separate compatible network relay.
+This project does not include one.
+
+Roblox gameplay is not verified. The official client can reject emulators
+or devices that fail integrity checks. Preinstalling the app does not remove
+those checks. No client patches or bypasses are included.
+
+The site and `build-info.json` report installation and gameplay separately.
+The existence of a published page is not evidence of a playable game.
+
+## Static hosting
+
+The main repository contains the page, JavaScript runtime and WebAssembly
+module. The OS and app bytes are compressed and divided into small,
+content-addressed files served by companion GitHub Pages repositories.
+`assets/asset-index.json` records their URLs and SHA-256 hashes.
+
+`app/asset-fetch.mjs` reconstructs the byte ranges requested by Android
+directly in a Web Worker. Hashes are checked before bytes enter the emulator.
+The disk layout and snapshot format are unchanged from Vetro.
+
+GitHub Actions publishes the static site on pushes to `main`.
+
+## Local development
+
+With the published companion asset sites available:
+
+```sh
+node scripts/serve.mjs
+```
+
+Open <http://127.0.0.1:8080/>. With a local asset pack made by the packaging
+script, set `BROWSER_ANDROID_ASSET_ROOT` to its staging directory before
+starting the server. The development server serves those local chunks in
+place of their published URLs. It executes no Android code.
+
+For a fresh prepared image, `app/?prepare=1` exposes build-time controls to
+save and export the Android snapshot and metadata after the included app
+has been installed. Never prepare a public snapshot from a machine signed
+into a personal account.
+
+## Sources and licenses
+
+This project uses Vetro source commit
+`ce9f7a8f1c303ef9d4ab98e4678994559791b1d9`. The core emulator is unchanged.
+See [THIRD_PARTY.md](THIRD_PARTY.md), [NOTICE](NOTICE), and
+[LICENSE.md](LICENSE.md).

@@ -1,0 +1,14 @@
+{
+  "androidExecution": "browser WebAssembly worker",
+  "androidBootVerified": true,
+  "package": "com.roblox.client",
+  "versionName": "2.748.1527",
+  "versionCode": 22294,
+  "installerOutput": "Success",
+  "launchStatus": "ok",
+  "launchState": "COLD",
+  "activity": "com.roblox.client/.startup.ActivitySplash",
+  "guestPackageRegistryVerified": true,
+  "guestInternet": false,
+  "gameplayVerified": false
+}

@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "runtime": "Vetro ARM64 WebAssembly",
+  "sourceCommit": "ce9f7a8f1c303ef9d4ab98e4678994559791b1d9",
+  "roblox": {
+    "included": true,
+    "preinstalledSnapshot": false,
+    "version": "2.748.1527",
+    "package": "com.roblox.client",
+    "url": "assets/roblox/Roblox.apk",
+    "size": 239484151,
+    "sha256": "6674ca356ed366c3b30f03112c859422e22cb436c850a48a04b6598f35fad786",
+    "signerSha256": "2bebd189e8d3106401347056c93d045b61e20e22d0c3cbed85474aeb00a3d12a",
+    "installationVerified": true,
+    "launchVerified": true
+  },
+  "guestInternet": false,
+  "gameplayVerified": false,
+  "androidBootVerified": true
+}

@@ -1,0 +1,24 @@
+{
+  "source": "https://d.apkpure.net/b/APK/com.roblox.client?version=latest",
+  "package": "com.roblox.client",
+  "versionName": "2.748.1527",
+  "versionCode": 22294,
+  "bytes": 239484151,
+  "sha256": "6674ca356ed366c3b30f03112c859422e22cb436c850a48a04b6598f35fad786",
+  "minSdk": 26,
+  "targetSdk": 35,
+  "gles": 3,
+  "abis": [
+    "arm64-v8a",
+    "armeabi-v7a",
+    "x86_64"
+  ],
+  "apksignerExit": 0,
+  "signerSha256": [
+    "2bebd189e8d3106401347056c93d045b61e20e22d0c3cbed85474aeb00a3d12a",
+    "44932ea35a17a267372d71b54d1a0cb3da0dca5113e94406ae2fe18090ba1477"
+  ],
+  "allSignersAuthorizedByRoblox": true,
+  "officialSignerSource": "https://www.roblox.com/.well-known/assetlinks.json",
+  "verifiedAt": "2026-11-28T04:26:49.648831+00:00"
+}

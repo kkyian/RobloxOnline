@@ -1,0 +1,1239 @@
+import './install-assets.mjs';
+// The Vetro page: starts the machine in the Worker (worker.mjs), shows the
+// virtio-gpu scanout and the cursor, the serial console, and sends keyboard,
+// mouse/touch and the power button to the guest. No bundler and no
+// dependencies: ES modules served as they are (tools/web-serve.mjs).
+//
+// Zero-choice start (M10, launch.mjs): `app/` asks nothing. It starts Vetro's
+// AOSP image at once with the defaults (the default image, the light device
+// profile, the prebuilt snapshot or the one saved in OPFS) and shows only the
+// screen, one progress line (`#progress-text`), the Power button, the Apps
+// panel and the APK drop; everything else (boot phases, adb, console, file
+// manager, analysis tabs, Save state, Delete saved data) is under the
+// "Tools" toggle, closed. `?os=linux` starts the Linux demo the same way.
+// `?advanced=1` shows the setup form with every option (and the Tools open)
+// and starts only with `&autostart=1`. A browser that cannot run Vetro gets
+// a notice instead of a silent failure (`#unsupported`, `vetroState.support`).
+//
+// URL parameters, in both modes:
+//   ?os=linux|android&kernel=URL&initrd=URL&disk=URL&cmdline=...&pointer=multitouch&webgpu=1
+//   &snapshot=0 (no snapshot cache) &persist=0 (non-persistent disks)
+//   &files=/tmp,/root (file manager roots) &nofiles=1 (no file manager)
+//
+// File manager (M8, ADR 0020): panel next to the screen with the tree of
+// the roots (`window.vetroFiles.setRoots([...])`: by hand today; with
+// Android they will be set by detecting the foreground app).
+//
+// Analysis (M7, M10, ADR 0023): below the screen the panels of the network
+// inspector, of the input→effects timeline and of recording/replay
+// (analysis.mjs); `window.vetroAnalysis` for the tests.
+//
+// Screen: with the scanout off a message explains that the guest is not
+// drawing and a button types `timeout 30 vetro-dev drm-hold` in the console
+// (test pattern, see DEMO_COMMAND).
+//
+// Persistence (M6, ADR 0017): the Worker saves the machine snapshot and the
+// disk overlay in OPFS; at the second boot it resumes from the snapshot.
+// The state can also be read from `window.vetroState` (for browser tests).
+//
+// Vetro's AOSP image (M5/M6, ADR 0028): the default (or the "System"
+// selector) and `&manifest=URL` (default: the newest version published on R2,
+// the others offered in the field, ANDROID_VERSIONS). The
+// panel next to the screen has the Apps catalog and the place to drop an APK
+// (also on the screen), which the Worker installs with the ADB client and
+// opens; under Tools, the boot phases read from the console and the home
+// screen, the adb status and an `adb shell` line. `window.vetroAndroid` for tests. The first start
+// downloads the prebuilt snapshot at the home screen (ADR 0031) with a
+// progress bar; `&cold=1` (or the "cold boot" box) boots from scratch.
+//
+// App catalog (M6, ADR 0033): in the Android panel, the suggested apps of
+// catalog/v1.json on R2 (`&catalog=URL` to use another one; hidden if it
+// can't be loaded) with Install -> download and SHA-256 check -> adb install
+// (the same path as a drop, without opening) -> Open. `window.vetroCatalog`
+// for tests.
+//
+// Device profiles (M10, ADR 0035): `&profile=phone` (or the "Device profile"
+// menu, or a profile JSON file) fills screen and RAM and gives the Worker the
+// profile's bootloader parameters and after-boot adb commands
+// (web/node/profiles.mjs, starters in web/app/profiles/).
+//
+// Accelerated graphics (ADR 0037, 0047): `&gpu=webgl` with the AOSP image runs the
+// guest's GLES on the browser's GPU (WebGL2 in the Worker); frames arrive as
+// ImageBitmaps. Without WebGL2 the Worker keeps SwiftShader by itself and
+// says so; `&gpu=swiftshader` asks for SwiftShader; without the parameter the
+// mode is DEFAULT_GPU (web/node/android.mjs). `window.vetroState.gpu` holds the
+// mode and the counters.
+
+import { absAxis, BUTTONS, evdevCode, NAV_KEYS } from './keymap.mjs';
+import { keyToBytes, Terminal } from './terminal.mjs';
+import { Canvas2DRenderer, WebGpuRenderer } from './display.mjs';
+import { FilePanel } from './files.mjs';
+import { AnalysisPanels } from './analysis.mjs';
+import { ANDROID_MACHINE, ANDROID_VERSIONS, DEFAULT_GPU, DEFAULT_MANIFEST, PHASES } from '../node/android.mjs';
+import { CatalogPanel } from './catalog.mjs';
+import { CATALOG_URL } from '../node/catalog.mjs';
+import { DEFAULT_GATEWAY } from '../node/relay.mjs';
+import { browserIssues, launchPlan, probeBrowser } from './launch.mjs';
+import { DEFAULT_PROFILE, parseProfile, PREBUILT_PROFILES, profileAdbCommands, profileBootParams, profileUrl, STARTER_PROFILES } from '../node/profiles.mjs';
+
+const $ = (id) => document.getElementById(id);
+const form = $('setup');
+const screen = $('screen');
+const cursorCanvas = $('cursor');
+const consoleEl = $('console');
+const statusEl = $('status');
+let worker = null;
+let renderer = null;
+let fb = { width: 0, height: 0 };
+let cursor = null;
+let pointerKind = 'tablet';
+/** State visible to tests: how the machine started, saved snapshots, disks. */
+const vetroState = (window.vetroState = { boot: null, snapshots: [], disks: [], stopped: null });
+let startedAt = 0;
+/**
+ * Responsiveness as the user feels it (read by tests/web/android-chrome.mjs):
+ * frames drawn and their cost, and for each press on the screen the time to
+ * the next frame drawn (`frameMs`) and when the Worker applied it
+ * (`appliedMs`, from the Worker's stats). Times are page milliseconds.
+ */
+const perf = (vetroState.perf = { frames: 0, pixels: 0, drawMs: 0, maxDrawMs: 0, taps: [], frameLog: [] });
+const PERF_LOG = 600;
+/** Absolute time (ms since the epoch, fractional), comparable between the page and the Worker. */
+const absNow = () => performance.timeOrigin + performance.now();
+
+// ---- File manager ------------------------------------------------------------
+
+const DEFAULT_ROOTS = ['/tmp', '/root', '/etc'];
+const ANDROID_ROOTS = ['/data/local/tmp', '/sdcard/Download'];
+let rpcId = 0;
+const rpcPending = new Map();
+/** A file manager operation in the Worker: a Promise of the result. */
+function rpc(op, args) {
+  return new Promise((ok, ko) => {
+    if (!worker) return ko(new Error('machine off'));
+    const id = ++rpcId;
+    rpcPending.set(id, { ok, ko });
+    worker.postMessage({ type: 'files', id, op, args });
+  });
+}
+const filePanel = new FilePanel({
+  box: $('files-box'),
+  status: $('files-status'),
+  roots: $('files-roots'),
+  tree: $('files-tree'),
+  path: $('files-path'),
+  info: $('files-info'),
+  mode: $('files-mode'),
+  save: $('files-save'),
+  reload: $('files-reload'),
+  content: $('files-content'),
+  message: $('files-message'),
+}, rpc);
+let pendingRoots = DEFAULT_ROOTS;
+let rootsFromUrl = false;
+/** For the tests and for whoever sets the roots (the foreground app). */
+window.vetroFiles = {
+  panel: filePanel,
+  setRoots: (roots) => {
+    pendingRoots = roots;
+    return filePanel.status.state === 'Ready' ? filePanel.setRoots(roots) : Promise.resolve();
+  },
+  state: () => filePanel.snapshot(),
+};
+
+const setStatus = (t) => {
+  statusEl.textContent = t;
+  statusEl.title = t;
+};
+
+/**
+ * The one line the user reads (zero-choice page): what the machine is doing,
+ * in plain words. `fraction`: a number for a progress bar, null for a busy
+ * bar, undefined for no bar; `kind` 'error' colours it.
+ */
+function progress(text, fraction = undefined, kind = '') {
+  const bar = $('progress-bar');
+  $('progress-text').textContent = text;
+  $('progress-line').dataset.kind = kind;
+  bar.hidden = fraction === undefined;
+  if (fraction === null) bar.removeAttribute('value');
+  else if (fraction !== undefined) bar.value = fraction;
+  vetroState.progress = text;
+  // The screen's "starting" note must not outlive a failure.
+  if (kind === 'error') $('screen-android').textContent = 'Vetro stopped: the line at the top of the page says why.';
+}
+
+const panels = new AnalysisPanels({ post: (msg, transfer = []) => worker?.postMessage(msg, transfer), setStatus });
+
+// ---- Console ---------------------------------------------------------------
+
+// While replaying the console tail of a snapshot the terminal does not
+// answer (the saved session had already answered ESC[6n: repeating it
+// would be an extra input for the guest).
+let replaying = false;
+const term = new Terminal({ onReply: (s) => !replaying && worker?.postMessage({ type: 'serial', text: s }) });
+let consoleDirty = false;
+
+function renderConsole() {
+  consoleDirty = false;
+  const atBottom = consoleEl.scrollTop + consoleEl.clientHeight >= consoleEl.scrollHeight - 4;
+  consoleEl.textContent = term.text();
+  if (atBottom) consoleEl.scrollTop = consoleEl.scrollHeight;
+}
+
+consoleEl.addEventListener('keydown', (e) => {
+  const bytes = keyToBytes(e);
+  if (bytes === null) return;
+  e.preventDefault();
+  worker?.postMessage({ type: 'serial', text: bytes });
+});
+consoleEl.addEventListener('paste', (e) => {
+  e.preventDefault();
+  const text = e.clipboardData.getData('text').replaceAll('\r\n', '\r').replaceAll('\n', '\r');
+  worker?.postMessage({ type: 'serial', text });
+});
+
+// ---- Screen ----------------------------------------------------------------
+
+function placeCursor() {
+  if (!cursor || !cursor.resource || !fb.width) {
+    cursorCanvas.hidden = true;
+    screen.classList.remove('guest-cursor');
+    return;
+  }
+  const k = screen.clientWidth / fb.width;
+  cursorCanvas.hidden = false;
+  screen.classList.add('guest-cursor');
+  cursorCanvas.style.width = `${64 * k}px`;
+  cursorCanvas.style.height = `${64 * k}px`;
+  cursorCanvas.style.left = `${(cursor.x - cursor.hotX) * k}px`;
+  cursorCanvas.style.top = `${(cursor.y - cursor.hotY) * k}px`;
+}
+new ResizeObserver(placeCursor).observe(screen);
+
+/** A frame of the accelerated path: an ImageBitmap drawn by WebGL2 in the Worker. */
+function onFrame3d(msg) {
+  if (!vetroState.firstFrame) vetroState.firstFrame = performance.now() - startedAt;
+  $('screen-off').hidden = true;
+  if (msg.width !== fb.width || msg.height !== fb.height) {
+    fb = { width: msg.width, height: msg.height };
+    renderer.resize(fb.width, fb.height);
+    $('screen-wrap').style.maxWidth = fb.height > fb.width ? `calc(85vh * ${fb.width / fb.height})` : '';
+    placeCursor();
+  }
+  const t = performance.now();
+  renderer.drawBitmap(msg.bitmap);
+  msg.bitmap.close();
+  const now = performance.now();
+  const g = (vetroState.gpu ??= { mode: 'webgl' });
+  g.frames = (g.frames ?? 0) + 1;
+  // The same responsiveness record as the 2D path (a whole frame each time).
+  perf.frames++;
+  perf.pixels += msg.width * msg.height;
+  perf.drawMs += now - t;
+  perf.maxDrawMs = Math.max(perf.maxDrawMs, now - t);
+  perf.frameLog.push({ t: now, x: 0, y: 0, w: msg.width, h: msg.height, workerMs: msg.at ? absNow() - msg.at : null });
+  if (perf.frameLog.length > PERF_LOG) perf.frameLog.shift();
+  for (const tap of perf.taps) if (tap.frameMs === null) tap.frameMs = now - tap.t;
+}
+
+function onFrame(msg) {
+  if (msg.off) {
+    $('screen-off').hidden = false;
+    renderer.clear();
+    return;
+  }
+  if (!vetroState.firstFrame) vetroState.firstFrame = performance.now() - startedAt;
+  $('screen-off').hidden = true;
+  if (msg.width !== fb.width || msg.height !== fb.height) {
+    fb = { width: msg.width, height: msg.height };
+    renderer.resize(fb.width, fb.height);
+    // A portrait screen (device profiles, ADR 0035) fits the window's height.
+    $('screen-wrap').style.maxWidth = fb.height > fb.width ? `calc(85vh * ${fb.width / fb.height})` : '';
+    placeCursor();
+  }
+  const t = performance.now();
+  renderer.draw(msg.rect, msg.pixels);
+  const now = performance.now();
+  const drawMs = now - t;
+  perf.frames++;
+  perf.pixels += msg.rect.width * msg.rect.height;
+  perf.drawMs += drawMs;
+  perf.maxDrawMs = Math.max(perf.maxDrawMs, drawMs);
+  perf.frameLog.push({ t: now, x: msg.rect.x, y: msg.rect.y, w: msg.rect.width, h: msg.rect.height, workerMs: msg.at ? absNow() - msg.at : null });
+  if (perf.frameLog.length > PERF_LOG) perf.frameLog.shift();
+  for (const tap of perf.taps) if (tap.frameMs === null) tap.frameMs = now - tap.t;
+}
+
+// Scanout off: with the test kernel the guest does not draw until a program
+// uses DRM. The button types in the console a command of the test guest
+// that draws the known pattern of `vetro-dev drm-hold`
+// (tests/boot/tests/devices.rs) and holds it until a line arrives on stdin
+// (Enter in the console) or for 30 s of guest time (BusyBox `timeout`):
+// the shell is free again either way, and once DRM is closed the scanout
+// turns off again.
+const DEMO_COMMAND = 'timeout 30 vetro-dev drm-hold';
+$('screen-demo').addEventListener('click', () => {
+  worker?.postMessage({ type: 'serial', text: `${DEMO_COMMAND}\r` });
+  consoleEl.focus();
+});
+
+function onCursor(msg) {
+  cursor = msg;
+  if (msg.image) {
+    cursorCanvas.getContext('2d').putImageData(new ImageData(msg.image, 64, 64), 0, 0);
+  }
+  placeCursor();
+}
+
+// ---- Input -----------------------------------------------------------------
+
+// Every input carries the page's absolute time `t`: the Worker measures how
+// long it waited before reaching the machine (not part of the guest input).
+const send = (msg) => worker?.postMessage({ ...msg, t: absNow() });
+
+// Build-only direct snapshot export. Blob cloning does not serialize its
+// bytes through JSON, and matching metadata is captured in the same turn.
+let snapshotExportId = 0;
+const snapshotExportPending = new Map();
+window.vetroSnapshot = {
+  last: null,
+  export({ level = 'fast', timeoutMs = 600000 } = {}) {
+    if (!worker) return Promise.reject(new Error('Android is not running'));
+    if (q.get('prepare') !== '1') return Promise.reject(new Error('Direct export needs prepare=1'));
+    if (level !== 'fast' && level !== 'small') return Promise.reject(new Error('Unknown compression level'));
+    return new Promise((resolve, reject) => {
+      const id = ++snapshotExportId;
+      const timer = setTimeout(() => {
+        snapshotExportPending.delete(id);
+        reject(new Error('Direct snapshot export timed out'));
+      }, Math.min(1800000, Math.max(1000, Number(timeoutMs) || 600000)));
+      snapshotExportPending.set(id, { resolve, reject, timer });
+      send({ type: 'snapshot-export', id, level });
+    });
+  },
+};
+
+const held = new Set();
+
+screen.addEventListener('keydown', (e) => {
+  const code = evdevCode(e.code);
+  if (code === undefined) return;
+  e.preventDefault();
+  // Autorepeat is done by the guest (EV_REP): not the browser's repeats.
+  if (e.repeat || held.has(code)) return;
+  held.add(code);
+  send({ type: 'key', code, down: true });
+});
+screen.addEventListener('keyup', (e) => {
+  const code = evdevCode(e.code);
+  if (code === undefined) return;
+  e.preventDefault();
+  held.delete(code);
+  send({ type: 'key', code, down: false });
+});
+screen.addEventListener('blur', () => {
+  for (const code of held) send({ type: 'key', code, down: false });
+  held.clear();
+});
+
+function abs(e) {
+  const r = screen.getBoundingClientRect();
+  return [absAxis((e.clientX - r.left) / r.width), absAxis((e.clientY - r.top) / r.height)];
+}
+
+/**
+ * Feedback of a press drawn by the page at once: the guest may take a
+ * noticeable time to redraw (it is an emulated phone), the ripple says the
+ * press arrived.
+ */
+function ripple(e) {
+  const wrap = $('screen-wrap');
+  const r = wrap.getBoundingClientRect();
+  const dot = document.createElement('div');
+  dot.className = 'touch-ripple';
+  dot.style.left = `${e.clientX - r.left}px`;
+  dot.style.top = `${e.clientY - r.top}px`;
+  dot.addEventListener('animationend', () => dot.remove());
+  wrap.append(dot);
+  perf.ripples = (perf.ripples ?? 0) + 1;
+}
+
+// Touchscreen contacts: pointerId -> slot (0..9).
+const slots = new Map();
+function slotFor(id) {
+  if (!slots.has(id)) {
+    const used = new Set(slots.values());
+    let s = 0;
+    while (used.has(s)) s++;
+    if (s > 9) return null;
+    slots.set(id, s);
+  }
+  return slots.get(id);
+}
+
+screen.addEventListener('pointerdown', (e) => {
+  screen.focus();
+  screen.setPointerCapture(e.pointerId);
+  e.preventDefault();
+  const [x, y] = abs(e);
+  perf.taps.push({ t: performance.now(), frameMs: null });
+  if (perf.taps.length > 100) perf.taps.shift();
+  ripple(e);
+  if (pointerKind === 'multitouch') {
+    const slot = slotFor(e.pointerId);
+    if (slot !== null) send({ type: 'touch', slot, x, y, down: true });
+    return;
+  }
+  send({ type: 'abs', x, y });
+  const code = BUTTONS[e.button];
+  if (code) send({ type: 'button', code, down: true });
+});
+screen.addEventListener('pointermove', (e) => {
+  const [x, y] = abs(e);
+  if (pointerKind === 'multitouch') {
+    if (slots.has(e.pointerId)) send({ type: 'touch', slot: slots.get(e.pointerId), x, y, down: true });
+    return;
+  }
+  send({ type: 'abs', x, y });
+});
+const release = (e) => {
+  if (pointerKind === 'multitouch') {
+    if (slots.has(e.pointerId)) {
+      send({ type: 'touch', slot: slots.get(e.pointerId), x: 0, y: 0, down: false });
+      slots.delete(e.pointerId);
+    }
+    return;
+  }
+  const code = BUTTONS[e.button];
+  if (code) send({ type: 'button', code, down: false });
+};
+screen.addEventListener('pointerup', release);
+screen.addEventListener('pointercancel', release);
+screen.addEventListener('contextmenu', (e) => e.preventDefault());
+screen.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  if (pointerKind !== 'multitouch' && e.deltaY) send({ type: 'wheel', delta: e.deltaY < 0 ? 1 : -1 });
+}, { passive: false });
+
+const power = $('power');
+power.addEventListener('pointerdown', () => send({ type: 'power', down: true }));
+power.addEventListener('pointerup', () => send({ type: 'power', down: false }));
+power.addEventListener('pointerleave', (e) => e.buttons && send({ type: 'power', down: false }));
+
+// Back, Home and Recents (Android only). The image navigates by gestures
+// (the tablet taskbar): swipes from the screen's edge, hardly usable with a
+// mouse on a slow guest. The buttons press keys instead (NAV_KEYS).
+const NAV_HOLD_MS = 80;
+for (const [name, codes] of Object.entries(NAV_KEYS)) {
+  const b = $(`nav-${name}`);
+  // The keyboard focus stays on the screen.
+  b.addEventListener('mousedown', (e) => e.preventDefault());
+  b.addEventListener('click', () => {
+    for (const code of codes) send({ type: 'key', code, down: true });
+    setTimeout(() => {
+      for (const code of [...codes].reverse()) send({ type: 'key', code, down: false });
+    }, NAV_HOLD_MS);
+  });
+}
+
+// ---- Boot ------------------------------------------------------------------
+
+function source(urlField, fileField) {
+  const f = form.elements[fileField].files[0];
+  if (f) return { file: f };
+  const u = form.elements[urlField].value.trim();
+  return u ? { url: new URL(u, location.href).href } : null;
+}
+
+function fmtStats(s) {
+  const parts = [
+    `${(s.steps / 1e6).toFixed(0)} M instructions`,
+    `guest ${s.guestSecs.toFixed(2)} s`,
+    `${s.mips.toFixed(1)} MIPS`,
+    ...(s.speed > 1 ? [`speed ×${s.speed}`] : []),
+  ];
+  if (s.memory) parts.push(`memory ${(s.memory / 2 ** 20).toFixed(0)} MiB`);
+  for (const [i, d] of s.disks.entries()) {
+    const ov = d.overlay ? ` (persistent, gen. ${d.overlay.generation})` : '';
+    parts.push(`vd${String.fromCharCode(97 + i)}: ${d.fills} blocks, ${d.http.requests} reads, cow ${d.dirtyClusters}${ov}`);
+  }
+  if (s.feeder.served) parts.push(`disk wait ${(s.feeder.waitMs / 1000).toFixed(1)} s`);
+  if (s.jit) parts.push(`JIT ${s.jit.modules} modules`);
+  return parts.join(' · ');
+}
+
+// ---- AOSP: boot phases and adb ---------------------------------------------------
+
+const osValue = () => form.elements.os.value;
+
+// ---- Device profiles (ADR 0035) ----------------------------------------------
+
+/** Starter profiles (web/app/profiles), parsed, by id; a loaded file goes under its own id. */
+const profiles = new Map();
+const profileSelect = form.elements.profile;
+
+/** The selected profile, or null while the starters are loading. */
+const selectedProfile = () => profiles.get(profileSelect.value) ?? null;
+
+/** Fills screen, RAM and the note from the selected profile. */
+function applyProfile() {
+  const p = selectedProfile();
+  if (!p) return;
+  const el = form.elements;
+  el.width.value = String(p.screen.width);
+  el.height.value = String(p.screen.height);
+  el.ramMiB.value = String(p.ramMiB);
+  // The ready-made snapshot note is about the profiles that have one.
+  const prebuilt = PREBUILT_PROFILES.includes(p.id);
+  $('prebuilt-note').hidden = !prebuilt;
+  $('profile-note').textContent = `${p.description || p.name} ` + (prebuilt ? ''
+    : 'Ready-made snapshots are published for the light and full-resolution profiles: with this one the first start is usually a cold boot ' +
+      '(about 45 minutes), then later starts resume in seconds from the snapshot saved in the browser.');
+}
+
+function addProfile(p, selected = false) {
+  profiles.set(p.id, p);
+  let opt = [...profileSelect.options].find((o) => o.value === p.id);
+  if (!opt) {
+    opt = document.createElement('option');
+    opt.value = p.id;
+    profileSelect.append(opt);
+  }
+  opt.textContent = `${p.name} (${p.screen.width} x ${p.screen.height}, ${p.screen.density} dpi, ${p.ramMiB} MiB)`;
+  if (selected) profileSelect.value = p.id;
+}
+
+/** Loads the starter profiles; `wanted` is the id to select (URL `profile=`). */
+async function loadProfiles(wanted) {
+  for (const id of STARTER_PROFILES) {
+    try {
+      const r = await fetch(profileUrl(id, location.href));
+      if (!r.ok) throw new Error(`status ${r.status}`);
+      addProfile(parseProfile(await r.text()), id === (wanted ?? DEFAULT_PROFILE));
+    } catch (e) {
+      setStatus(`device profile ${id}: ${e.message ?? e}`);
+    }
+  }
+  if (wanted && !profiles.has(wanted)) setStatus(`unknown device profile ${wanted}: using ${DEFAULT_PROFILE}`);
+  if (osValue() === 'android') {
+    applyProfile();
+    // An explicit `ram=` in the URL wins over the profile's RAM.
+    const ram = new URLSearchParams(location.search).get('ram');
+    if (ram) form.elements.ramMiB.value = ram;
+  }
+}
+
+profileSelect.addEventListener('change', applyProfile);
+form.elements.profileFile.addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    addProfile(parseProfile(await f.text()), true);
+    applyProfile();
+    setStatus(`device profile ${profileSelect.value} loaded from ${f.name}`);
+  } catch (err) {
+    setStatus(`${f.name}: ${err.message ?? err}`);
+  }
+});
+
+function showOs() {
+  const android = osValue() === 'android';
+  $('android-fields').hidden = !android;
+  $('linux-fields').hidden = android;
+  const el = form.elements;
+  if (android) {
+    // The default machine until the profiles are loaded (loadProfiles applies the selected one).
+    el.ramMiB.value = String(ANDROID_MACHINE.ramMiB);
+    el.width.value = String(ANDROID_MACHINE.width);
+    el.height.value = String(ANDROID_MACHINE.height);
+    applyProfile();
+    el.pointer.value = 'multitouch';
+    el.net.checked = true;
+    if (!el.manifestUrl.value) el.manifestUrl.value = DEFAULT_MANIFEST;
+    syncVersion();
+    if (!rootsFromUrl) pendingRoots = ANDROID_ROOTS;
+    showPrebuiltHint();
+  } else {
+    el.ramMiB.value = '1024';
+    el.width.value = '1280';
+    el.height.value = '800';
+    el.pointer.value = 'tablet';
+    if (!rootsFromUrl) pendingRoots = DEFAULT_ROOTS;
+  }
+}
+for (const r of form.elements.os) r.addEventListener('change', showOs);
+// The published image versions (the first is the default) in a selector that
+// fills the manifest field; the field still takes any URL ("other").
+form.elements.androidVersion.prepend(...ANDROID_VERSIONS.map((v) => new Option(v.label, v.manifest)));
+const syncVersion = () => {
+  const url = form.elements.manifestUrl.value.trim();
+  form.elements.androidVersion.value = ANDROID_VERSIONS.some((v) => v.manifest === url) ? url : '';
+};
+form.elements.androidVersion.addEventListener('change', () => {
+  const v = form.elements.androidVersion.value;
+  if (!v) return;
+  form.elements.manifestUrl.value = v;
+  showPrebuiltHint();
+});
+
+const mibText = (n) => `${(n / 2 ** 20).toFixed(0)} MiB`;
+/** Download time at a given rate (bytes/s), as text. */
+const etaText = (bytes, rate) => {
+  const s = bytes / rate;
+  return s < 90 ? `${Math.max(1, Math.round(s))} s` : `${(s / 60).toFixed(0)} min`;
+};
+
+/**
+ * The size of the prebuilt snapshot for the default image, from the hint the
+ * site build writes next to the app (`android-prebuilt.json`, ADR 0031): the
+ * Worker still looks it up by its own key, the hint only sets expectations.
+ */
+let prebuiltHint;
+let prebuiltNote; // the generic text, for versions without a hint
+async function showPrebuiltHint() {
+  if (prebuiltHint === undefined) {
+    prebuiltHint = null;
+    try {
+      const r = await fetch(new URL('android-prebuilt.json', location.href), { cache: 'no-cache' });
+      if (r.ok) prebuiltHint = await r.json();
+    } catch {}
+  }
+  const h = prebuiltHint ? { ...prebuiltHint, manifest: new URL(prebuiltHint.manifest, location.href).href } : null;
+  const manifest = form.elements.manifestUrl.value.trim() || DEFAULT_MANIFEST;
+  prebuiltNote ??= $('prebuilt-note').textContent;
+  if (!h?.size || new URL(h.manifest).href !== new URL(manifest, location.href).href) {
+    $('prebuilt-note').textContent = prebuiltNote;
+    return;
+  }
+  $('prebuilt-note').textContent = `First start: the home screen is downloaded as a ready-made snapshot of the machine (${mibText(h.size)}: ` +
+    `about ${etaText(h.size, 25e6)} at 25 MB/s, ${etaText(h.size, 6e6)} at 6 MB/s), kept in the browser's private storage (OPFS), ` +
+    'then it resumes in seconds; later starts download nothing again. The disk is read in pieces with HTTP Range as the system needs it.';
+}
+
+/** AOSP state for tests: phases, home screen, adb, installs. */
+const androidState = { phases: [], booted: null, adb: { state: 'none' }, installs: [], prebuilt: null };
+let adbId = 0;
+const adbPending = new Map();
+
+/**
+ * An ADB request to the Worker: a Promise of the result. `onProgress(msg)`
+ * receives the request's `adb-progress` messages ({ text, fraction? }).
+ */
+function adbRequest(op, args = {}, transfer = [], onProgress = null) {
+  return new Promise((ok, ko) => {
+    if (!worker) return ko(new Error('machine off'));
+    const id = ++adbId;
+    adbPending.set(id, { ok, ko, op, onProgress });
+    worker.postMessage({ type: 'adb', id, op, ...args }, transfer);
+  });
+}
+
+// ---- App catalog (ADR 0033) -------------------------------------------------------
+
+const catalog = new CatalogPanel({
+  box: $('catalog-box'),
+  list: $('catalog-list'),
+  advancedBox: $('catalog-advanced'),
+  advancedList: $('catalog-advanced-list'),
+  note: $('catalog-note'),
+}, {
+  // The same Worker path as a dropped APK, without opening it (the card offers Open).
+  install: async (bytes, name, onProgress) => {
+    const buf = bytes.buffer.byteLength === bytes.byteLength ? bytes.buffer : bytes.slice().buffer;
+    const t0 = performance.now();
+    const r = await adbRequest('install', { bytes: buf, name, open: false }, [buf], onProgress);
+    androidState.installs.push({ name, source: 'catalog', ...r, ms: performance.now() - t0 });
+    return r;
+  },
+  open: (pkg, launcher) => adbRequest('open', { package: pkg, launcher }),
+  shell: (cmd) => adbRequest('shell', { cmd }),
+});
+window.vetroCatalog = {
+  state: () => catalog.snapshot(),
+  install: (id) => catalog.install(id),
+  open: (id) => catalog.open(id),
+  refresh: () => catalog.refresh(),
+};
+
+/** The catalog for the running image (its version from the image manifest). */
+async function loadCatalogPanel(manifestUrl, catalogUrl) {
+  let version = null;
+  try {
+    const r = await fetch(manifestUrl);
+    if (r.ok) version = (await r.json()).version ?? null;
+  } catch {}
+  await catalog.load(catalogUrl, version);
+  if (androidState.adb.state === 'ready') await catalog.refresh();
+}
+
+async function installApk(bytes, name = 'app.apk', { open = true } = {}) {
+  $('apk-status').textContent = `${name}: sending to the Worker (${(bytes.byteLength / 1024).toFixed(0)} KiB)`;
+  const buf = bytes instanceof ArrayBuffer ? bytes : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const t0 = performance.now();
+  try {
+    const r = await adbRequest('install', { bytes: buf, name, open }, [buf]);
+    const entry = { name, ...r, ms: performance.now() - t0 };
+    androidState.installs.push(entry);
+    $('apk-status').textContent = open
+      ? `${r.info.package} installed (${(r.installMs / 1000).toFixed(1)} s) and opened (${(r.openMs / 1000).toFixed(1)} s): ${r.component ?? 'no main activity'}`
+      : `${r.info.package} installed (${(r.installMs / 1000).toFixed(1)} s)`;
+    screen.focus();
+    return entry;
+  } catch (e) {
+    androidState.installs.push({ name, error: e.message });
+    $('apk-status').textContent = `${name}: ${e.message}`;
+    throw e;
+  }
+}
+
+window.vetroAndroid = {
+  state: () => androidState,
+  install: installApk,
+  shell: (cmd) => adbRequest('shell', { cmd }),
+  devices: () => adbRequest('devices'),
+};
+
+function renderPhases() {
+  const list = $('phases');
+  list.textContent = '';
+  const seen = new Map(androidState.phases.map((p) => [p.phase, p]));
+  const current = androidState.phases.at(-1)?.phase;
+  for (const [name, label] of PHASES) {
+    const li = document.createElement('li');
+    li.textContent = label;
+    const p = seen.get(name);
+    if (p) {
+      li.className = name === current && name !== 'booted' ? 'current' : 'done';
+      const t = document.createElement('span');
+      t.className = 't';
+      t.textContent = `${p.guestSecs.toFixed(0)} s of guest time${p.wallMs !== undefined ? `, ${(p.wallMs / 1000).toFixed(0)} s wall` : ''}`;
+      li.append(t);
+    }
+    list.append(li);
+  }
+}
+
+/** Download of the prebuilt snapshot (ADR 0031): progress bar and text. */
+function onPrebuilt(msg) {
+  const box = $('prebuilt-box');
+  const text = $('prebuilt-text');
+  const bar = $('prebuilt-bar');
+  const prev = androidState.prebuilt ?? {};
+  androidState.prebuilt = { ...prev, ...msg };
+  delete androidState.prebuilt.type;
+  switch (msg.state) {
+    case 'missing':
+      $('boot-info').textContent = `No ready-made snapshot for this version of Vetro and of the image (${msg.reason}): cold boot, about 45 minutes before the home screen.`;
+      progress('Starting the phone from scratch: the first start takes about 45 minutes, later ones a few seconds…', null);
+      break;
+    case 'downloading': {
+      box.hidden = false;
+      if (msg.loaded === undefined) {
+        bar.removeAttribute('value');
+        text.textContent = `Downloading ${mibText(msg.size)}${msg.resumedFrom ? ` (resuming at ${mibText(msg.resumedFrom)})` : ''}…`;
+        setStatus(text.textContent);
+        progress(`Downloading the phone (${mibText(msg.size)}, only this once)…`, null);
+        break;
+      }
+      bar.value = msg.loaded / msg.total;
+      const rate = (msg.loaded - msg.resumedFrom) / Math.max(msg.ms, 1) * 1000;
+      text.textContent = `${mibText(msg.loaded)} of ${mibText(msg.total)} · ${(rate / 1e6).toFixed(1)} MB/s` +
+        (rate > 0 ? ` · about ${etaText(msg.total - msg.loaded, rate)} left` : '') + (msg.resumedFrom ? ` · resumed at ${mibText(msg.resumedFrom)}` : '');
+      progress(`Downloading the phone: ${mibText(msg.loaded)} of ${mibText(msg.total)}` +
+        (rate > 0 ? `, about ${etaText(msg.total - msg.loaded, rate)} left` : '') + ' (only this once)', msg.loaded / msg.total);
+      break;
+    }
+    case 'done':
+      bar.value = 1;
+      text.textContent = `Downloaded and verified: ${mibText(msg.size)} in ${(msg.ms / 1000).toFixed(0)} s${msg.retries ? ` (${msg.retries} retries)` : ''}. Restoring…`;
+      setStatus(text.textContent);
+      progress('Downloaded. Starting the phone…', null);
+      break;
+    case 'failed':
+      box.hidden = false;
+      text.textContent = `Download interrupted: ${msg.error}. Reload the page to resume it.`;
+      progress(`The download stopped (${msg.error}). Reload the page to resume it.`, undefined, 'error');
+      break;
+  }
+}
+
+function onAndroidMessage(msg) {
+  switch (msg.type) {
+    case 'prebuilt':
+      onPrebuilt(msg);
+      return true;
+    case 'progress':
+      androidState.phases.push({ phase: msg.phase, label: msg.label, guestSecs: msg.guestSecs, wallMs: msg.wallMs });
+      renderPhases();
+      if (msg.phase === 'home') {
+        androidState.home = { guestSecs: msg.guestSecs, wallMs: msg.wallMs, activity: msg.detail, colors: msg.colors, focusGuestSecs: msg.focusGuestSecs };
+        $('boot-info').textContent += ` · home screen at ${msg.guestSecs.toFixed(0)} s of guest time, ${(msg.wallMs / 60000).toFixed(1)} min wall`;
+        setStatus('home screen up: the state is saved shortly (the next start resumes from here)');
+        progress('Ready');
+      } else if (msg.phase !== 'booted') {
+        setStatus(`boot: ${msg.label} (${msg.guestSecs.toFixed(0)} s of guest time)`);
+        progress(`Starting the phone from scratch (about 45 minutes the first time): ${msg.label}…`, null);
+      }
+      return true;
+    case 'booted':
+      androidState.booted = { guestSecs: msg.guestSecs, wallMs: msg.wallMs };
+      $('boot-info').textContent = `boot finished at ${msg.guestSecs.toFixed(0)} s of guest time, ${(msg.wallMs / 60000).toFixed(1)} min wall`;
+      setStatus('boot finished: waiting for the home screen ("Vetro is starting…" comes first)');
+      progress('Almost ready: waiting for the home screen…', null);
+      return true;
+    case 'adb-status': {
+      const wasReady = androidState.adb.state === 'ready';
+      androidState.adb = { state: msg.state, devices: msg.devices, error: msg.error, detail: msg.detail };
+      // Installed apps are read again whenever adb (re)connects (also after a restore).
+      if (msg.state === 'ready' && !wasReady) catalog.refresh();
+      const d = msg.devices?.[0];
+      $('adb-status').textContent = msg.state === 'ready' ? `connected: ${d?.serial ?? '?'} (${d?.model ?? ''}, ${msg.banner?.props?.['ro.product.name'] ?? ''})`
+        : msg.state === 'connecting' ? (msg.detail ?? 'connecting to adbd…') : `waiting for adbd${msg.error ? ` (${msg.error})` : ''}`;
+      return true;
+    }
+    case 'adb-progress': {
+      const p = adbPending.get(msg.id);
+      if (p?.onProgress) p.onProgress(msg);
+      else $('apk-status').textContent = msg.text;
+      return true;
+    }
+    case 'adb-reply': {
+      const p = adbPending.get(msg.id);
+      adbPending.delete(msg.id);
+      // The time is added only to results that are objects (not to lists).
+      if (msg.ok) p?.ok(msg.result && typeof msg.result === 'object' && !Array.isArray(msg.result) ? { ...msg.result, ms: msg.ms } : msg.result);
+      else p?.ko(new Error(msg.error));
+      return true;
+    }
+  }
+  return false;
+}
+
+// APK dropped on the panel or on the screen, or chosen.
+async function onApkFiles(files) {
+  const f = [...files].find((x) => /\.apk$/i.test(x.name)) ?? files[0];
+  if (!f) return;
+  await installApk(await f.arrayBuffer(), f.name).catch(() => {});
+}
+for (const target of [$('apk-drop'), $('screen-wrap')]) {
+  target.addEventListener('dragover', (e) => {
+    if (osValue() !== 'android' || !e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    target.classList.add('over');
+  });
+  target.addEventListener('dragleave', () => target.classList.remove('over'));
+  target.addEventListener('drop', (e) => {
+    target.classList.remove('over');
+    if (osValue() !== 'android' || !e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    onApkFiles(e.dataTransfer.files);
+  });
+}
+$('apk-file').addEventListener('change', (e) => onApkFiles(e.target.files));
+$('adb-shell').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const cmd = $('adb-cmd').value.trim();
+  if (!cmd) return;
+  const out = $('adb-out');
+  out.textContent += `$ ${cmd}\n`;
+  try {
+    const r = await adbRequest('shell', { cmd });
+    out.textContent += `${r.stdout}${r.stderr}${r.exitCode ? `[exit code ${r.exitCode}]\n` : ''}`;
+  } catch (err) {
+    out.textContent += `error: ${err.message}\n`;
+  }
+  out.scrollTop = out.scrollHeight;
+});
+
+/**
+ * True if the threads build of vetro-wasm can run (ADR 0042): only with
+ * cross-origin isolation (COOP/COEP from the server, or coi-serviceworker on
+ * Pages).
+ */
+const isolated = () => globalThis.crossOriginIsolated === true;
+
+/**
+ * Guest cores for `auto` (ADR 0042): 4 on a host with at least 6 logical
+ * cores, 2 with at least 3, otherwise 1 (each core is a Worker, and the page
+ * and the machine's own Worker need host cores too).
+ */
+export function autoCpus(logical = navigator.hardwareConcurrency ?? 1) {
+  return logical >= 6 ? 4 : logical >= 3 ? 2 : 1;
+}
+
+/**
+ * The cores of the machine to start: the form's choice; more than one only
+ * where the cores can run in parallel (cross-origin isolation), otherwise one
+ * (cores in turns on one thread would only be slower).
+ */
+function chosenCpus() {
+  const v = form.elements.cpus.value;
+  const n = v === 'auto' ? autoCpus() : Number(v) || 1;
+  if (n > 1 && !isolated()) {
+    setStatus(`${n} cores need cross-origin isolation (reload with ?cpus=${v}): starting with one`);
+    return 1;
+  }
+  return n;
+}
+
+/** The graphics mode asked for by the address, or the default. */
+function gpuMode() {
+  const g = q.get('gpu');
+  if (g === 'webgl') return 'webgl';
+  if (g === 'swiftshader') return null;
+  return DEFAULT_GPU;
+}
+
+async function start() {
+  const el = form.elements;
+  const android = osValue() === 'android';
+  // The profile fills screen and RAM: wait for the starters (autostart).
+  if (android) await profilesLoaded;
+  const kernel = android ? null : source('kernelUrl', 'kernelFile');
+  if (!kernel && !android) return setStatus('kernel missing');
+  const disk = android ? null : source('diskUrl', 'diskFile');
+  const cpus = chosenCpus();
+  const config = {
+    prepare: q.get('prepare') === '1',
+    // ADR 0042: the threads build (shared memory) for parallel cores or when
+    // asked for (`?threads=1`); it needs cross-origin isolation.
+    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm.wasm', location.href).href,
+    cpus,
+    kernel,
+    initrd: source('initrdUrl', 'initrdFile'),
+    disks: disk ? [{ ...disk, blockSize: Number(el.blockKiB.value) << 10, readOnly: false }] : [],
+    cmdline: el.cmdline.value,
+    ramMiB: Number(el.ramMiB.value),
+    width: Number(el.width.value),
+    height: Number(el.height.value),
+    pointer: el.pointer.value,
+    net: el.net.checked,
+    files: el.files.checked,
+    jit: el.jit.checked,
+    // ADR 0038 (experimental): JIT modules compiled in a nested Worker.
+    jitBackground: q.get('jitbg') === '1',
+    // Measurements (tools/aosp/live-path.mjs --jit-profile): the JIT's
+    // instruction classes and FP states in the stats (`stats.jitProfile`).
+    jitProfile: q.get('jitprofile') === '1',
+    // (live-path.mjs --jit-count): region names in CPU profiles and the
+    // counters of region calls, chains and exits, without the per-step class
+    // profile (ADR 0049: that one costs ~15% of the Worker).
+    jitCount: q.get('jitcount') === '1',
+    // Measurement knobs (tools/aosp/live-path.mjs, ADR 0041): entries before
+    // a block is compiled, blocks per module, MiB of live JIT modules.
+    // A fixed guest CPU speed (ADR 0051; 1 = the reference 100 MHz) instead
+    // of the Worker's automatic one.
+    speed: Number(q.get('speed')) || null,
+    jitThreshold: Number(q.get('jitthreshold')) || null,
+    jitBatch: Number(q.get('jitbatch')) || null,
+    jitBudget: Number(q.get('jitbudget')) ? Number(q.get('jitbudget')) << 20 : null,
+    realtime: el.realtime.checked,
+    opfs: el.opfs.checked,
+    snapshot: el.snapshot.checked,
+    persist: el.persist.checked,
+    android: android ? { manifest: new URL(el.manifestUrl.value.trim() || DEFAULT_MANIFEST, location.href).href, prebuilt: !el.coldBoot.checked,
+      graphics: el.fullGraphics.checked ? 'full' : 'light',
+      // Where to look for prebuilt snapshots (`?prebuilt=URL`, a directory
+      // with snapshots/<key>.json): next to the image by default.
+      prebuiltBase: q.has('prebuilt') ? new URL(q.get('prebuilt'), location.href).href : null } : null,
+    gpu: android ? gpuMode() : null,
+    // Internet through the network gateway (ADR 0048): on by default with no
+    // choice; `?net=offline` keeps the sinkhole (analysis), `?gateway=URL`
+    // uses another gateway (a local one: relay/src/node.mjs).
+    gateway: q.get('net') === 'offline' ? null : q.get('gateway') ? new URL(q.get('gateway'), location.href).href : DEFAULT_GATEWAY,
+  };
+  if (android) {
+    config.net = true;
+    config.pointer = 'multitouch';
+    const p = selectedProfile();
+    if (p) {
+      config.android.profile = p.id;
+      config.android.params = profileBootParams(p);
+      config.android.setup = profileAdbCommands(p);
+      androidState.profile = { id: p.id, params: config.android.params, setup: config.android.setup, width: config.width, height: config.height, ramMiB: config.ramMiB };
+    }
+  }
+  pointerKind = config.pointer;
+  renderer = (el.webgpu.checked && (await WebGpuRenderer.create(screen).catch(() => null))) || new Canvas2DRenderer(screen);
+  form.hidden = true;
+  $('machine').hidden = false;
+  $('files-box').hidden = !config.files;
+  $('android-box').hidden = !android;
+  $('nav').hidden = !android;
+  // Android without a gateway is offline (the sinkhole): one line says how to
+  // get internet (Vetro Connect, ADR 0050), unless offline was asked for.
+  $('net-hint').hidden = !(android && !config.gateway && q.get('net') !== 'offline');
+  $('android-dev').hidden = !android;
+  $('screen-demo').hidden = android;
+  $('screen-linux').hidden = android;
+  $('screen-android').hidden = !android;
+  // With the phone the serial console is a developer's log: under Tools.
+  // The Linux demo's shell is the console: it stays next to the screen.
+  if (android) $('tools-body').prepend($('console-box'));
+  progress(android ? 'Starting the phone…' : 'Starting Linux…', null);
+  if (android) {
+    renderPhases();
+    // This build includes one pinned app; no external app catalog is loaded.
+  }
+  startedAt = performance.now();
+  worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
+  worker.onmessage = (e) => {
+    const msg = e.data;
+    if (panels.onMessage(msg) && msg.type !== 'replay-started' && msg.type !== 'replay-ended') return;
+    if (onAndroidMessage(msg)) return;
+    switch (msg.type) {
+      case 'replay-started':
+        // A line in the terminal (only in the page, the guest does not see it).
+        replaying = true;
+        term.feed(new TextEncoder().encode(`\r\n\x1b[7m[vetro: replay from instruction ${msg.from}${msg.target !== null ? `, stopping at ${msg.target}` : ''}]\x1b[0m\r\n`));
+        replaying = false;
+        renderConsole();
+        setStatus(`replay from instruction ${msg.from}`);
+        break;
+      case 'replay-ended':
+        setStatus(msg.status.state === 'Finished' ? `replay identical (${msg.steps} instructions): the machine runs free again` : `replay differs: ${msg.status.message}`);
+        break;
+      case 'console':
+        term.feed(msg.bytes);
+        if (!consoleDirty) {
+          consoleDirty = true;
+          requestAnimationFrame(renderConsole);
+        }
+        break;
+      case 'frame':
+        onFrame(msg);
+        break;
+      case 'frame3d':
+        onFrame3d(msg);
+        break;
+      case 'snapshot-key':
+        vetroState.snapshotKey = { key: msg.key, parts: msg.parts };
+        break;
+      case 'gpu':
+        vetroState.gpu = { ...(vetroState.gpu ?? {}), mode: msg.mode, why: msg.why ?? null };
+        if (msg.mode !== 'webgl') setStatus(`accelerated graphics unavailable (${msg.why}): using SwiftShader`);
+        break;
+      case 'gl':
+        vetroState.gpu = { ...(vetroState.gpu ?? {}), stats: msg.stats, executor: msg.executor };
+        for (const l of msg.log) console.warn(`vetro-gl: ${l}`);
+        (vetroState.gpu.log ??= []).push(...msg.log.slice(0, Math.max(0, 500 - vetroState.gpu.log.length)));
+        break;
+      case 'cursor':
+        onCursor(msg);
+        break;
+      case 'stats':
+        $('stats').textContent = fmtStats(msg);
+        vetroState.disks = msg.disks;
+        vetroState.memory = Math.max(vetroState.memory ?? 0, msg.memory ?? 0);
+        vetroState.stats = msg;
+        if (msg.jitProfile) vetroState.jitProfile = { at: performance.now(), text: msg.jitProfile };
+        if (msg.input) perf.input = msg.input;
+        break;
+      case 'restored': {
+        vetroState.boot = { mode: 'snapshot', ms: performance.now() - startedAt, steps: msg.steps, size: msg.size, times: msg.times, memory: msg.memory, prebuilt: !!msg.prebuilt };
+        if (msg.progress) {
+          androidState.phases = msg.progress.map((p) => ({ ...p, wallMs: undefined }));
+          androidState.booted = { restored: true };
+          renderPhases();
+          $('boot-info').textContent = msg.prebuilt ? 'resumed from the ready-made snapshot at the home screen (downloaded once, now in OPFS)'
+            : 'resumed from the snapshot saved at the home screen';
+          if (msg.prebuilt) $('prebuilt-text').textContent += ` Restored in ${(msg.times.restore / 1000).toFixed(1)} s.`;
+        }
+        replaying = true;
+        term.feed(msg.console);
+        replaying = false;
+        renderConsole();
+        const t = msg.times;
+        setStatus(`restored from the snapshot of ${new Date(msg.savedAt).toLocaleString()} (${(msg.size / 2 ** 20).toFixed(1)} MiB, ` +
+          `restore ${t.restore.toFixed(0)} ms, ready in ${(vetroState.boot.ms / 1000).toFixed(2)} s)`);
+        progress(android ? 'Ready' : 'Ready: the shell is in the console');
+        break;
+      }
+      case 'cold':
+        vetroState.boot = { mode: 'cold', ms: performance.now() - startedAt, times: msg.times, android: msg.android };
+        break;
+      case 'snapshot':
+        vetroState.snapshots.push({ ...msg, at: performance.now() - startedAt });
+        $('snapinfo').textContent = msg.background
+          ? `snapshot saved in the background (${msg.why}): ${(msg.size / 2 ** 20).toFixed(1)} MiB in ${(msg.writeMs / 1000).toFixed(1)} s, ${msg.saveMs.toFixed(0)} ms on the machine's thread`
+          : `snapshot saved (${msg.why}): ${(msg.size / 2 ** 20).toFixed(1)} MiB in ${(msg.saveMs + msg.writeMs).toFixed(0)} ms`;
+        break;
+      case 'snapshot-export': {
+        const pending = snapshotExportPending.get(msg.id);
+        if (!pending) break;
+        snapshotExportPending.delete(msg.id);
+        clearTimeout(pending.timer);
+        if (msg.error) pending.reject(new Error(msg.error));
+        else if (!(msg.blob instanceof Blob) || msg.blob.size !== msg.size || msg.meta?.size !== msg.size) pending.reject(new Error('Invalid direct snapshot result'));
+        else {
+          const result = { key: msg.key, meta: msg.meta, blob: msg.blob, saveMs: msg.saveMs, parts: msg.parts };
+          window.vetroSnapshot.last = result;
+          (vetroState.snapshotExports ??= []).push({ key: msg.key, size: msg.size, saveMs: msg.saveMs, parts: msg.parts });
+          pending.resolve(result);
+        }
+        break;
+      }
+      case 'status':
+        setStatus(msg.text);
+        break;
+      case 'busy':
+        // The Worker is saving the snapshot: the guest is stopped meanwhile.
+        $('screen-busy').textContent = msg.text ?? '';
+        $('screen-busy').hidden = !msg.text;
+        break;
+      case 'files-reply': {
+        const p = rpcPending.get(msg.id);
+        rpcPending.delete(msg.id);
+        if (msg.ok) p?.ok(msg.result);
+        else p?.ko(Object.assign(new Error(msg.error), { code: msg.code }));
+        break;
+      }
+      case 'files-event':
+        filePanel.onEvent(msg.event);
+        break;
+      case 'files-status': {
+        const first = msg.status.state === 'Ready' && filePanel.status.generation === 0;
+        filePanel.onStatus(msg.status);
+        if (first) filePanel.setRoots(pendingRoots);
+        break;
+      }
+      case 'started':
+        if (!msg.restored && !android) progress('Ready: the shell is in the console');
+        if (!msg.restored) setStatus(`running (${renderer.name}, ${config.jit ? 'JIT' : 'interpreter'}${crossOriginIsolated ? ', isolated' : ''}${config.wasmUrl.includes('_threads') ? ', threads build' : ''}${config.cpus > 1 ? `, ${config.cpus} cores` : ''})`);
+        consoleEl.focus();
+        break;
+      case 'stopped':
+        vetroState.stopped = msg;
+        setStatus(`machine stopped: ${msg.reason} after ${msg.steps} instructions`);
+        progress(`Vetro stopped (${msg.reason}). Reload the page to start it again.`, undefined, 'error');
+        break;
+      case 'error':
+        setStatus(`error: ${msg.text.split('\n')[0]}`);
+        progress(`Something went wrong: ${msg.text.split('\n')[0]}. Reload the page to try again.`, undefined, 'error');
+        console.error(msg.text);
+        break;
+    }
+  };
+  worker.onerror = (e) => {
+    setStatus(`error in the Worker: ${e.message}`);
+    progress(`Something went wrong: ${e.message}. Reload the page to try again.`, undefined, 'error');
+  };
+  worker.postMessage({ type: 'start', config });
+}
+
+$('save').addEventListener('click', () => send({ type: 'save' }));
+
+/** The OPFS folders of the saved data (snapshots, disk overlays, block cache, recordings). */
+const SAVED_DATA = ['vetro-snapshots', 'vetro-overlays', 'vetro-disks', 'vetro-recordings'];
+
+/**
+ * Deletes the saved data. The Worker keeps those files open, so the machine
+ * is stopped first; a file still held right after the stop is retried.
+ */
+async function forgetSavedData() {
+  if (worker) {
+    worker.terminate();
+    worker = null;
+    vetroState.stopped = { reason: 'saved data deleted' };
+  }
+  const root = await navigator.storage.getDirectory();
+  for (const name of SAVED_DATA) {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await root.removeEntry(name, { recursive: true });
+        break;
+      } catch (e) {
+        if (e.name === 'NotFoundError') break;
+        if (attempt >= 20) throw e;
+        await new Promise((ok) => setTimeout(ok, 100));
+      }
+    }
+  }
+}
+
+// Under Tools; the first click asks for a second one (the viewer has no
+// confirm dialogs, and this cannot be undone).
+let forgetArmed = null;
+$('forget').addEventListener('click', async () => {
+  const button = $('forget');
+  if (!forgetArmed) {
+    button.textContent = 'Click again to delete everything saved';
+    forgetArmed = setTimeout(() => {
+      forgetArmed = null;
+      button.textContent = 'Delete saved data';
+    }, 5000);
+    return;
+  }
+  clearTimeout(forgetArmed);
+  forgetArmed = null;
+  button.textContent = 'Delete saved data';
+  try {
+    await forgetSavedData();
+    setStatus('saved data deleted (snapshots, persistent disks, block cache, recordings)');
+    progress('Saved data deleted. Reload the page to start again from the beginning.');
+  } catch (e) {
+    setStatus(`deletion failed: ${e.message ?? e}`);
+    progress(`The saved data could not be deleted: ${e.message ?? e}`, undefined, 'error');
+  }
+});
+
+form.addEventListener('submit', (e) => {
+  e.preventDefault();
+  start().catch((err) => setStatus(`error: ${err.message ?? err}`));
+});
+
+// URL parameters and the launch plan (launch.mjs).
+const q = new URLSearchParams(location.search);
+const plan = launchPlan(q);
+document.body.dataset.mode = plan.advanced ? 'advanced' : 'simple';
+form.hidden = !plan.advanced;
+$('tools').open = plan.advanced;
+form.elements.os.value = plan.os;
+showOs();
+if (plan.cmdline) form.elements.cmdline.value = plan.cmdline;
+const profilesLoaded = loadProfiles(q.get('profile'));
+if (q.has('manifest')) {
+  form.elements.manifestUrl.value = q.get('manifest');
+  syncVersion();
+}
+if (osValue() === 'android') showPrebuiltHint();
+form.elements.manifestUrl.addEventListener('change', () => {
+  syncVersion();
+  showPrebuiltHint();
+});
+for (const [param, field] of [['kernel', 'kernelUrl'], ['initrd', 'initrdUrl'], ['disk', 'diskUrl'], ['cmdline', 'cmdline'], ['pointer', 'pointer'], ['ram', 'ramMiB'], ['cpus', 'cpus']]) {
+  if (q.has(param)) form.elements[field].value = q.get(param);
+}
+if (q.get('webgpu') === '1') form.elements.webgpu.checked = true;
+if (q.get('cold') === '1') form.elements.coldBoot.checked = true;
+if (q.get('graphics') === 'full') form.elements.fullGraphics.checked = true;
+if (q.get('snapshot') === '0') form.elements.snapshot.checked = false;
+if (q.get('persist') === '0') form.elements.persist.checked = false;
+if (q.get('nofiles') === '1') form.elements.files.checked = false;
+if (q.has('files')) {
+  pendingRoots = q.get('files').split(',').map((s) => s.trim()).filter(Boolean);
+  rootsFromUrl = true;
+}
+
+/** Shows what this browser lacks (`browserIssues`); true if the machine cannot run here at all. */
+function showSupport(issues) {
+  vetroState.support = issues;
+  const box = $('unsupported');
+  box.hidden = issues.length === 0;
+  if (!issues.length) return false;
+  const fatal = issues.some((i) => i.fatal);
+  box.dataset.kind = fatal ? 'error' : 'warning';
+  $('unsupported-title').textContent = fatal ? 'This browser cannot run Vetro' : 'This browser may not run Vetro well';
+  $('unsupported-list').replaceChildren(...issues.map((i) => Object.assign(document.createElement('li'), { textContent: i.text })));
+  return fatal;
+}
+
+const blocked = showSupport(browserIssues(probeBrowser(), plan.os));
+if (blocked) progress('Vetro cannot run in this browser: see the notice below. Use a recent desktop Chrome or Edge.', undefined, 'error');
+else if (plan.autostart) {
+  start().catch((err) => {
+    setStatus(`error: ${err.message ?? err}`);
+    progress(`Something went wrong: ${err.message ?? err}. Reload the page to try again.`, undefined, 'error');
+  });
+} else progress('Choose the options, then Start.');

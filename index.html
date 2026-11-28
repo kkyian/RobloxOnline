@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101418">
+  <title>RobloxOnline</title>
+  <link rel="stylesheet" href="site.css">
+  <script type="module" src="site.mjs"></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="wordmark" href="./"><span class="device-icon" aria-hidden="true"></span>RobloxOnline</a>
+    <span class="runtime-label">Runs on your device</span>
+    <a class="source" href="https://github.com/kkyian/RobloxOnline" target="_blank" rel="noopener">Source</a>
+  </header>
+  <main>
+    <section id="start-panel" class="start-panel" aria-labelledby="start-title">
+      <div class="eyebrow">Android in a browser tab</div>
+      <h1 id="start-title">A virtual Android device.<br>On your computer.</h1>
+      <p class="intro">The Android system runs locally using WebAssembly. There is no remote Android computer or video stream.</p>
+      <div class="requirements">
+        <p>Use a current desktop Chrome or Edge with at least 8 GB of RAM. The first launch downloads the system into browser storage and can take several minutes.</p>
+        <p id="package-description" role="status">Checking the included app…</p>
+      </div>
+      <button id="start" class="primary" disabled>Checking browser…</button>
+      <p id="browser-message" class="small" role="status"></p>
+      <details class="limits"><summary>Current limitations</summary>
+        <p>This experimental emulator has limited performance. The Android guest has no direct internet connection in this static build. Roblox gameplay has not been verified.</p>
+      </details>
+    </section>
+    <section id="player" class="player" hidden aria-label="Android device">
+      <div class="player-toolbar">
+        <span id="device-status" role="status" aria-live="polite">Starting Android…</span>
+        <div class="buttons">
+          <button id="open-roblox" disabled>Open Roblox</button>
+          <button id="save-state" disabled>Save state</button>
+          <button id="fullscreen">Fullscreen</button>
+        </div>
+      </div>
+      <div id="network-note" class="network-note">Android runs locally. Guest internet and Roblox gameplay are unavailable in this build.</div>
+      <iframe id="android-frame" title="Android emulator" allow="fullscreen" allowfullscreen></iframe>
+    </section>
+  </main>
+  <footer>Powered by <a href="https://github.com/1vcian/Vetro" target="_blank" rel="noopener">Vetro</a>. Independent project. <a href="NOTICE">Notices</a> · <a href="LICENSE.md">License</a></footer>
+</body>
+</html>
