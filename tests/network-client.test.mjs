@@ -225,14 +225,14 @@ test('launcher forwards the approved gateway and its own version only', () => {
   const launch = guestLaunchUrl(source.href);
   assert.equal(launch.origin + launch.pathname, 'https://kkyian.github.io/RobloxOnline/app/');
   assert.equal(launch.searchParams.get('gateway'), 'https://relay.example.test/path');
-  assert.equal(launch.searchParams.get('v'), 'udp1');
+  assert.equal(launch.searchParams.get('v'), 'gfx1');
   assert.deepEqual([...launch.searchParams.keys()].sort(), ['gateway', 'v']);
 });
 
 test('offline explicitly overrides gateway and never forwards build controls', () => {
   const launch = guestLaunchUrl('https://kkyian.github.io/RobloxOnline/?net=offline&gateway=javascript:bad&prepare=1&buildToken=private&v=wrong');
   assert.equal(launch.searchParams.get('net'), 'offline');
-  assert.equal(launch.searchParams.get('v'), 'udp1');
+  assert.equal(launch.searchParams.get('v'), 'gfx1');
   assert.deepEqual([...launch.searchParams.keys()].sort(), ['net', 'v']);
   assert.throws(() => guestLaunchUrl('https://kkyian.github.io/RobloxOnline/?gateway=http://192.168.1.1'));
 });

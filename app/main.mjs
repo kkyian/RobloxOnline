@@ -899,7 +899,7 @@ async function start() {
     prepare: q.get('prepare') === '1',
     // ADR 0042: the threads build (shared memory) for parallel cores or when
     // asked for (`?threads=1`); it needs cross-origin isolation.
-    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm_udp.wasm', location.href).href,
+    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm_gfx1.wasm', location.href).href,
     cpus,
     kernel,
     initrd: source('initrdUrl', 'initrdFile'),

@@ -26,6 +26,17 @@ const compatibility = await json('assets/provenance/wasm-network-compatibility.j
 assert.equal(compatibility.wasmSha256,'d914bb97222688400c69b8efc1de69932e1b48cec9886ab717f11ac0d6d70883');
 assert.equal(compatibility.publishedCoreStateEqual,true);
 assert.equal(compatibility.networkResetAccepted,true);
+const graphics = await json('runtime-patches/graphics-source-sha256.json');
+const graphicsWasm = await readFile(join(root,graphics.wasmFile));
+assert(WebAssembly.validate(graphicsWasm), 'Invalid graphics-enabled emulator WebAssembly');
+assert.equal(createHash('sha256').update(graphicsWasm).digest('hex'),'57272ebdaf0d19e8e9d98dfe9175979c43e2883f424f9457a045ce823a50c8b3');
+assert.equal(graphics.wasmSha256,build.core.sha256);
+assert.equal(graphics.wasmFile,build.core.file);
+assert.equal(graphicsWasm.length,build.core.size);
+assert.equal(graphics.verifiedPatchApplies,true);
+assert.equal(graphics.graphicsTestsPassed,20);
+const graphicsPatch = await readFile(join(root,'runtime-patches',graphics.patch));
+assert.equal(createHash('sha256').update(graphicsPatch).digest('hex'),graphics.patchSha256);
 const index = await json('assets/asset-index.json');
 assert.equal(index.format,'pages-chunk-assets');
 assert.equal(index.version,1);

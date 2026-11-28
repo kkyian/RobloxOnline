@@ -1,5 +1,6 @@
 // The guest OS executes in the Vetro WebAssembly worker. This module only
 // coordinates the included app, persistence controls and the surrounding page.
+import { createHostClockSync } from '../node/host-clock.mjs';
 const PACKAGE = 'com.roblox.client';
 const status = document.createElement('p');
 status.className = 'included-app-status';
@@ -10,6 +11,13 @@ const report = (text, more = {}) => {
   window.parent.postMessage({ source: 'browser-android-runtime', text, ...more }, location.origin);
 };
 let ready = false;
+const clock = createHostClockSync({ shell: (command) => window.vetroAndroid.shell(command) });
+window.vetroClock = { sync: clock.sync, status: clock.status };
+const clockError = (error) => console.warn(`Android clock: ${error.message}`);
+const ipcBusy = () => window.vetroState?.stats?.adb?.streams?.some((stream) => !stream.closed) ?? false;
+document.addEventListener('visibilitychange', () => {
+  if (ready && document.visibilityState === 'visible') clock.sync().catch(clockError);
+});
 let installed = false;
 let lastNetwork = '';
 function networkText() {
@@ -36,8 +44,11 @@ window.addEventListener('message', async (event) => {
   if (event.origin !== location.origin || event.source !== window.parent || event.data?.source !== 'browser-android-shell') return;
   if (!ready) return;
   if (event.data.action === 'save') document.getElementById('save').click();
-  if (event.data.action === 'open-roblox') {
-    try { await window.vetroAndroid.shell(`monkey -p ${PACKAGE} -c android.intent.category.LAUNCHER 1`); }
+  if (event.data.action === 'open-roblox' || event.data.action === 'retry-roblox') {
+    try {
+      await clock.sync();
+      await window.vetroAndroid.shell(`monkey -p ${PACKAGE} -c android.intent.category.LAUNCHER 1`);
+    }
     catch (error) { report(`Roblox could not open: ${error.message}`, { ready: true, robloxInstalled: true }); }
   }
 });
@@ -61,7 +72,10 @@ async function prepareIncludedApp() {
     if (text) report(text);
     await sleep(1000);
   }
+  report('Preparing Android…');
+  await clock.sync();
   ready = true;
+  clock.start({ shouldSync: () => ready && document.visibilityState === 'visible' && !ipcBusy(), onError: clockError });
   report('Android is running on your device. Checking Roblox…', { ready: true });
   const response = await fetch('../build-info.json', { cache: 'no-cache' });
   if (!response.ok) throw new Error(`Build information unavailable (${response.status})`);

@@ -1,4 +1,5 @@
-// Checks the actual gateway path without a Roblox account or guest credentials.
+// Checks host TLS through the gateway without a Roblox account or guest
+// credentials. Android's clock, trust store, and HTTPS path are not tested.
 import { Duplex } from 'node:stream';
 import tls from 'node:tls';
 import { createRequire } from 'node:module';
@@ -146,7 +147,7 @@ try {
   const addresses = await resolveHost();
   const https = await checkHttps(addresses[0]);
   if (!https.certificateVerified) throw new Error('HTTPS certificate was not verified');
-  console.log(JSON.stringify({ gateway: endpoint, origin, dns: { hostname: host, addresses }, https, udpAvailable: client.status().udp, gameJoinVerified: false }, null, 2));
+  console.log(JSON.stringify({ scope: 'host-through-gateway', hostTimeIso: new Date().toISOString(), guestClockVerified: false, androidHttpsVerified: false, gateway: endpoint, origin, dns: { hostname: host, addresses }, https, udpAvailable: client.status().udp, gameJoinVerified: false }, null, 2));
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

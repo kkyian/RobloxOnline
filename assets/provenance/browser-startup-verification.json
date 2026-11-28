@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "scope": "local-browser-Android",
+  "website": "http://127.0.0.1:8080/",
+  "gateway": "http://127.0.0.1:8787",
+  "core": {
+    "file": "wasm/vetro_wasm_gfx1.wasm",
+    "sha256": "57272ebdaf0d19e8e9d98dfe9175979c43e2883f424f9457a045ce823a50c8b3",
+    "size": 3368813,
+    "sourcePatch": "runtime-patches/vetro-udp.patch",
+    "sourcePatches": [
+      "runtime-patches/vetro-udp.patch",
+      "runtime-patches/vetro-uniform-blocks.patch"
+    ]
+  },
+  "snapshot": {
+    "key": "1779b7baf2263ed9b05d78ae538c0480",
+    "format": 4,
+    "config": "9a08be2d89bb31cd",
+    "browserRestoreVerified": true,
+    "imageChanged": false
+  },
+  "clock": {
+    "originalGuestDate": "2026-10-02",
+    "originalFailure": "SSLHandshakeException: Chain validation failed; OCSP validity interval out-of-date",
+    "method": "cmd alarm set-time using current browser host epoch milliseconds",
+    "automaticSyncVerified": true,
+    "observedLastSync": 1795863948709,
+    "observedLastCompletedAt": 1795863950016,
+    "certificateValidationDisabled": false,
+    "observedAttempts": 11
+  },
+  "graphics": {
+    "originalFailure": "HardAssert (GL UBO size 32768 is larger than the maximum allowed size 8192 for program: )",
+    "regression": "std140 uniform Globals { vec4 values[512]; }",
+    "hostWebGL2BlockSize": 8192,
+    "hostWebGL2MaxUniformBlockSize": 16384,
+    "hostWebGL2LinkPassed": true,
+    "decoderRegressionPassed": true,
+    "graphicsTestsPassed": 20,
+    "observedMode": "webgl",
+    "observedExecutorErrors": 0,
+    "observedUnhandledCalls": 0
+  },
+  "robloxWelcomeScreenVerified": true,
+  "gameJoinVerified": false,
+  "observedAt": "2026-11-28T11:06:02.748Z",
+  "browserConnectionVerified": true,
+  "androidHttpsVerified": true,
+  "visibleControls": [
+    "Create Account",
+    "Sign In",
+    "Terms",
+    "Privacy"
+  ],
+  "network": {
+    "state": "online",
+    "bytesReceived": 16664364,
+    "udpAvailable": true,
+    "udpDatagramsReceived": 0,
+    "gameJoinVerified": false
+  }
+}

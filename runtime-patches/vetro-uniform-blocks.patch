@@ -1,0 +1,185 @@
+--- a/crates/vetro-gfxstream/src/gl.rs
++++ b/crates/vetro-gfxstream/src/gl.rs
+@@ -1994,10 +1994,10 @@
+                     .and_then(|p| p.blocks.get(a.u(1) as usize).cloned());
+                 let v = blk.map_or(0, |b| match a.u(2) {
+                     0x8A3F => b.binding.unwrap_or(0) as i32, // UNIFORM_BLOCK_BINDING
+-                    0x8A40 => b.members.iter().map(|m| 16 * m.size as i32 * 4).sum(), // DATA_SIZE (std140 bound)
+-                    0x8A41 => b.name.len() as i32 + 1,                                // NAME_LENGTH
+-                    0x8A42 => b.members.len() as i32,                                 // ACTIVE_UNIFORMS
+-                    0x8A44 | 0x8A46 => 1,                                             // REFERENCED_BY_*
++                    0x8A40 => b.std140_size().and_then(|n| i32::try_from(n).ok()).unwrap_or(0), // DATA_SIZE
++                    0x8A41 => b.name.len() as i32 + 1,       // NAME_LENGTH
++                    0x8A42 => b.members.len() as i32,        // ACTIVE_UNIFORMS
++                    0x8A44 | 0x8A46 => 1,                    // REFERENCED_BY_*
+                     _ => 0,
+                 });
+                 r.out_i32s(0, &[v]);
+--- a/crates/vetro-gfxstream/src/glsl.rs
++++ b/crates/vetro-gfxstream/src/glsl.rs
+@@ -96,6 +96,67 @@
+     pub binding: Option<u32>,
+ }
+ 
++impl Block {
++    /// Size of one block instance using std140's column-major layout.
++    ///
++    /// The scanner keeps scalar/vector/matrix types and array lengths, and
++    /// flattens structs into dotted names. Regroup those names so struct tail
++    /// padding is retained, without adding fields to the snapshot format.
++    /// Matrix layout qualifiers are not retained by this scanner.
++    pub fn std140_size(&self) -> Option<u32> {
++        std140_members_size(&self.members, 0)
++    }
++}
++
++fn std140_align(value: u32, alignment: u32) -> Option<u32> {
++    value.checked_add(alignment - 1).map(|n| n & !(alignment - 1))
++}
++
++/// Alignment and occupied bytes of a non-array GLES 3.0 numeric type.
++fn std140_type_layout(ty: u32) -> Option<(u32, u32)> {
++    Some(match ty {
++        0x1404..=0x1406 | 0x8B56 => (4, 4),            // int, uint, float, bool
++        0x8B50 | 0x8B53 | 0x8B57 | 0x8DC6 => (8, 8),   // vec2
++        0x8B51 | 0x8B54 | 0x8B58 | 0x8DC7 => (16, 12), // vec3
++        0x8B52 | 0x8B55 | 0x8B59 | 0x8DC8 => (16, 16), // vec4
++        // A column-major matrix is an array of column vectors, each with
++        // a 16-byte stride. The rectangular type's first dimension is C.
++        0x8B5A | 0x8B65 | 0x8B66 => (16, 32), // mat2, mat2x3, mat2x4
++        0x8B5B | 0x8B67 | 0x8B68 => (16, 48), // mat3, mat3x2, mat3x4
++        0x8B5C | 0x8B69 | 0x8B6A => (16, 64), // mat4, mat4x2, mat4x3
++        _ => return None,                     // Opaque types are not legal block members.
++    })
++}
++
++fn std140_members_size(members: &[Var], depth: usize) -> Option<u32> {
++    let mut offset = 0u32;
++    let mut i = 0;
++    while i < members.len() {
++        let var = &members[i];
++        if let Some((dot, _)) = var.name.match_indices('.').nth(depth) {
++            // A flattened struct (including an expanded array element) has
++            // consecutive members with this exact dotted prefix.
++            let prefix = &var.name[..=dot];
++            let mut end = i + 1;
++            while end < members.len() && members[end].name.starts_with(prefix) {
++                end += 1;
++            }
++            offset =
++                std140_align(offset, 16)?.checked_add(std140_members_size(&members[i..end], depth + 1)?)?;
++            i = end;
++        } else {
++            let (mut align, mut size) = std140_type_layout(var.ty)?;
++            if var.array {
++                align = 16;
++                size = std140_align(size, 16)?.checked_mul(var.size)?;
++            }
++            offset = std140_align(offset, align)?.checked_add(size)?;
++            i += 1;
++        }
++    }
++    std140_align(offset, 16)
++}
++
+ /// What a shader declares.
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ pub struct Shader {
+@@ -804,6 +865,54 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++
++    #[test]
++    fn std140_builtin_types_and_arrays() {
++        for (members, expected) in [
++            ("float f;", 16),
++            ("vec3 v; float f;", 16),
++            ("float a; vec2 b; float c;", 32),
++            ("float a[1]; float b;", 32),
++            ("vec2 a[3]; float b;", 64),
++            ("vec4 values[512];", 8192),
++            ("bool a; bvec2 b; uint c;", 32),
++            ("mat2 m;", 32),
++            ("mat3 m;", 48),
++            ("mat4 m;", 64),
++            ("mat2x3 m;", 32),
++            ("mat3x2 m;", 48),
++            ("mat3x2 m[2]; float f;", 112),
++        ] {
++            let shader = scan(&format!("layout(std140) uniform B {{ {members} }};"), true);
++            assert_eq!(shader.blocks[0].std140_size(), Some(expected), "{members}");
++        }
++    }
++
++    #[test]
++    fn std140_preserves_flattened_struct_padding() {
++        for (source, expected) in [
++            ("struct S { float f; }; layout(std140) uniform B { S s[2]; };", 32),
++            ("struct S { vec3 v; }; layout(std140) uniform B { S s; float f; };", 32),
++            (
++                "struct I { float x; }; struct O { I i; float y; }; layout(std140) uniform B { float f; O o[2]; float z; };",
++                96,
++            ),
++            ("layout(std140) uniform B { vec4 v[2]; } instances[3];", 32),
++        ] {
++            let shader = scan(source, true);
++            assert_eq!(shader.blocks[0].std140_size(), Some(expected), "{source}");
++        }
++    }
++
++    #[test]
++    fn std140_rejects_opaque_members_and_overflow() {
++        let mut block = scan("uniform B { sampler2D invalid; };", true).blocks.remove(0);
++        assert_eq!(block.std140_size(), None);
++        block.members[0].ty = 0x8B52;
++        block.members[0].array = true;
++        block.members[0].size = u32::MAX;
++        assert_eq!(block.std140_size(), None);
++    }
+ 
+     #[test]
+     fn skia_style_fragment_shader() {
+--- a/crates/vetro-gfxstream/src/tests.rs
++++ b/crates/vetro-gfxstream/src/tests.rs
+@@ -91,6 +91,40 @@
+     assert_eq!(&r[8..12], &2u32.to_le_bytes(), "two RGBA8888 configs");
+     assert_eq!(&r[0..4], &0u32.to_le_bytes());
+     assert!(gu.gfx.gl.log.is_empty(), "{:?}", gu.gfx.gl.log);
++}
++
++#[test]
++fn uniform_block_data_size_uses_std140_element_types() {
++    let (mut gu, _log) = guest();
++    gu.open(1, "pipe:opengles");
++    let mut s = 0u32.to_le_bytes().to_vec();
++    s.extend(call(rc::rcCreateContext, &[V::S(1), V::S(0), V::S(3)]));
++    gu.send(1, &s);
++    let ctx = gu.u32(1);
++    gu.send(1, &call(rc::rcMakeCurrent, &[V::S(u64::from(ctx)), V::S(0), V::S(0)]));
++    assert_eq!(gu.u32(1), 1);
++    gu.send(1, &call(g::glCreateShader, &[V::S(0x8B31)]));
++    let shader = gu.u32(1);
++    gu.send(1, &call(g::glCreateProgram, &[]));
++    let program = gu.u32(1);
++    let source = b"#version 300 es\nlayout(std140) uniform Globals { vec4 values[512]; };\nvoid main() { gl_Position = values[0]; }\n\0";
++    let mut calls =
++        call(g::glShaderString, &[V::S(u64::from(shader)), V::B(source), V::S(source.len() as u64)]);
++    calls.extend(call(g::glCompileShader, &[V::S(u64::from(shader))]));
++    calls.extend(call(g::glAttachShader, &[V::S(u64::from(program)), V::S(u64::from(shader))]));
++    calls.extend(call(g::glLinkProgram, &[V::S(u64::from(program))]));
++    calls.extend(call(g::glGetUniformBlockIndex, &[V::S(u64::from(program)), V::B(b"Globals\0")]));
++    gu.send(1, &calls);
++    let block = gu.u32(1);
++    assert_eq!(block, 0);
++    gu.send(
++        1,
++        &call(
++            g::glGetActiveUniformBlockiv,
++            &[V::S(u64::from(program)), V::S(u64::from(block)), V::S(0x8A40), V::O(4)],
++        ),
++    );
++    assert_eq!(gu.u32(1), 8192, "512 std140 vec4 elements occupy 8192 bytes, not 32768");
+ }
+ 
+ /// A window surface on a gralloc buffer, a GL program and a frame, like

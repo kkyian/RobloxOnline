@@ -12,7 +12,8 @@
     "sha256": "6674ca356ed366c3b30f03112c859422e22cb436c850a48a04b6598f35fad786",
     "signerSha256": "2bebd189e8d3106401347056c93d045b61e20e22d0c3cbed85474aeb00a3d12a",
     "installationVerified": true,
-    "launchVerified": true
+    "launchVerified": true,
+    "welcomeScreenVerified": true
   },
   "guestInternet": false,
   "gameplayVerified": false,
@@ -34,13 +35,21 @@
     "gatewayRequired": true,
     "localTestGateway": "http://127.0.0.1:8787",
     "transportTestsVerified": true,
-    "browserConnectionVerified": false,
-    "gameJoinVerified": false
+    "browserConnectionVerified": true,
+    "gameJoinVerified": false,
+    "hostClockSync": true,
+    "guestClockVerified": true,
+    "androidHttpsVerified": true,
+    "browserVerification": "assets/provenance/browser-startup-verification.json"
   },
   "core": {
-    "file": "wasm/vetro_wasm_udp.wasm",
-    "sha256": "d914bb97222688400c69b8efc1de69932e1b48cec9886ab717f11ac0d6d70883",
-    "size": 3367724,
-    "sourcePatch": "runtime-patches/vetro-udp.patch"
+    "file": "wasm/vetro_wasm_gfx1.wasm",
+    "sha256": "57272ebdaf0d19e8e9d98dfe9175979c43e2883f424f9457a045ce823a50c8b3",
+    "size": 3368813,
+    "sourcePatch": "runtime-patches/vetro-udp.patch",
+    "sourcePatches": [
+      "runtime-patches/vetro-udp.patch",
+      "runtime-patches/vetro-uniform-blocks.patch"
+    ]
   }
 }

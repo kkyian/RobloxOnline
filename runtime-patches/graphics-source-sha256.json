@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "baseRepository": "https://github.com/1vcian/Vetro",
+  "baseCommit": "ce9f7a8f1c303ef9d4ab98e4678994559791b1d9",
+  "toolchain": "nightly-2026-09-15",
+  "networkingPatchSha256": "2baa7e16b5b28fc0a15339352205886dc169a69a72e2e048550b81ae0edd659b",
+  "patch": "vetro-uniform-blocks.patch",
+  "patchSha256": "7b2cb3ac8b61ac3272ded8c5a3ea5e1ca67893a3d98345629cdc1b71c5e7c307",
+  "files": [
+    {
+      "path": "crates/vetro-gfxstream/src/gl.rs",
+      "originalSha256": "8668d5054557530b5529e6642abb3903ddec08e80811a7f6b8c8ad822f44192a",
+      "appliedSha256": "f5c189dacaf689989b8795f5776466abe3feb4a8f0d1a2cc03ffdd76a5e0b3a8"
+    },
+    {
+      "path": "crates/vetro-gfxstream/src/glsl.rs",
+      "originalSha256": "2a217753fcf65d6ac50fbe411c9bbb0f98f85312400fd5b87eb437fc0d27523c",
+      "appliedSha256": "04b9dbcdcfec4fdfbe33822783465dc3f543cea2861a9c640da667b350a29eb9"
+    },
+    {
+      "path": "crates/vetro-gfxstream/src/tests.rs",
+      "originalSha256": "24bc3dc3a2b20cd75bb2a23f5b2473ddaf8ba323941e37e6b0353dd2ffbe08f9",
+      "appliedSha256": "9c205f29db6852493a3fb4881969ccdadf839755ed68593808603468a7b5c7aa"
+    }
+  ],
+  "verifiedPatchApplies": true,
+  "graphicsTestsPassed": 20,
+  "wasmFile": "wasm/vetro_wasm_gfx1.wasm",
+  "wasmSize": 3368813,
+  "wasmSha256": "57272ebdaf0d19e8e9d98dfe9175979c43e2883f424f9457a045ce823a50c8b3"
+}

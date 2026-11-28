@@ -15,5 +15,8 @@
   },
   "udpTransportTestsPassed": true,
   "browserConnectionVerified": false,
-  "gameJoinVerified": false
+  "gameJoinVerified": false,
+  "scope": "host-through-gateway",
+  "guestClockVerified": false,
+  "androidHttpsVerified": false
 }

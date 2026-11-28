@@ -48,8 +48,13 @@ Roblox-owned IPv4 networks and ports 49152–65535. Those defaults may not
 cover every game endpoint. See [gateway setup](gateway/README.md) for
 configuration and limits.
 
+Android’s clock is synchronized with the computer before Roblox opens and
+while Android runs. Restored snapshots can otherwise retain an old date,
+which prevents HTTPS certificate checks from succeeding.
+
 `node scripts/check-network.mjs` checks DNS and certificate-verified HTTPS
-through the running gateway. The automated UDP tests use a real local echo
+from the host through the running gateway; it does not test Android’s clock
+or Android HTTPS. The automated UDP tests use a real local echo
 server through the same WebSocket transport. A successful connection check
 does not establish that a Roblox game will accept the emulated device.
 
@@ -100,7 +105,7 @@ into a personal account.
 ## Sources and licenses
 
 This project uses Vetro source commit
-`ce9f7a8f1c303ef9d4ab98e4678994559791b1d9`, with the UDP networking patch
+`ce9f7a8f1c303ef9d4ab98e4678994559791b1d9`, with the UDP relay and graphics uniform-block patches
 in [runtime-patches](runtime-patches/README.md). The CPU emulation code is
 unchanged; the Rust network stack and browser gateway include UDP support.
 See [THIRD_PARTY.md](THIRD_PARTY.md), [NOTICE](NOTICE), and
