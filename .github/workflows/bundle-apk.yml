@@ -1,0 +1,78 @@
+name: Bundle verified Roblox APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upload-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_REPO: kkyian/RobloxOnline
+      RELEASE_TAG: android-preinstalled-v1
+      APK_NAME: Roblox-2.748.1527.apk
+    steps:
+      - name: Download and verify the pinned APK
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import time
+          import urllib.request
+
+          url = 'https://d.apkpure.net/b/APK/com.roblox.client?version=latest'
+          expected_size = 239484151
+          expected_sha256 = '6674ca356ed366c3b30f03112c859422e22cb436c850a48a04b6598f35fad786'
+          target = Path(os.environ['RUNNER_TEMP']) / os.environ['APK_NAME']
+          partial = target.with_suffix('.apk.part')
+
+          for attempt in range(4):
+              try:
+                  partial.unlink(missing_ok=True)
+                  request = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
+                  digest = hashlib.sha256()
+                  size = 0
+                  with urllib.request.urlopen(request, timeout=90) as response:
+                      if response.status != 200:
+                          raise RuntimeError(f'APK source returned HTTP {response.status}')
+                      length = response.headers.get('Content-Length')
+                      if length is not None and int(length) != expected_size:
+                          raise RuntimeError('APK source size differs from the pinned version')
+                      with partial.open('wb') as output:
+                          while block := response.read(1024 * 1024):
+                              size += len(block)
+                              if size > expected_size:
+                                  raise RuntimeError('APK source exceeded the pinned size')
+                              digest.update(block)
+                              output.write(block)
+                  actual_sha256 = digest.hexdigest()
+                  if size != expected_size:
+                      raise RuntimeError(f'APK size mismatch: {size}, expected {expected_size}')
+                  if actual_sha256 != expected_sha256:
+                      raise RuntimeError(f'APK SHA-256 mismatch: {actual_sha256}')
+                  partial.replace(target)
+                  print(f'Verified {target.name}: {size} bytes, SHA-256 {actual_sha256}')
+                  break
+              except Exception:
+                  partial.unlink(missing_ok=True)
+                  if attempt == 3:
+                      raise
+                  time.sleep(2 ** attempt)
+          PY
+
+      - name: Upload to the existing draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          is_draft=$(gh release view "$RELEASE_TAG" --repo "$GH_REPO" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" != "true" ]; then
+            echo 'The existing release must still be a draft.' >&2
+            exit 1
+          fi
+          gh release upload "$RELEASE_TAG" "$RUNNER_TEMP/$APK_NAME" --repo "$GH_REPO"

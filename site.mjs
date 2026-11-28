@@ -18,7 +18,7 @@ async function loadPackageInfo() { try {
   const response = await fetch('build-info.json', { cache: 'no-cache' });
   if (!response.ok) throw new Error(`Build information unavailable (${response.status})`);
   packageInfo = await response.json();
-  $('package-description').textContent = packageInfo.roblox?.included ? `Roblox ${packageInfo.roblox.version} is included. Android and the app stay in this browser’s local storage.` : 'No Roblox package is included in this build.';
+  $('package-description').textContent = packageInfo.roblox?.included ? `Roblox ${packageInfo.roblox.version} is ${packageInfo.roblox.preinstalledSnapshot ? 'preinstalled' : 'included'}. Android and the app stay in this browser’s local storage.` : 'No Roblox package is included in this build.';
 } catch (error) {
   $('package-description').textContent = error.message;
 } }
