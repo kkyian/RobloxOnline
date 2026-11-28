@@ -31,6 +31,7 @@ function networkText() {
     return 'Network gateway connected for TCP and DNS. This gateway does not provide UDP.';
   }
   if (gateway.state === 'unreachable') return 'The network gateway is unreachable. Check that it is running.';
+  if (gateway.state === 'idle') return 'Network gateway configured. Connections open as Android needs them.';
   return 'Connecting to the network gateway…';
 }
 setInterval(() => {

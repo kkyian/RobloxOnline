@@ -195,10 +195,11 @@ export class DiskOverlay {
 export class SnapshotStore {
   #dir;
   #mem;
+  #directoryName;
 
   /** In OPFS (Worker), in directory `name`. */
   static async opfs(name = 'vetro-snapshots') {
-    return new SnapshotStore(await opfsDir(name), null);
+    return new SnapshotStore(await opfsDir(name), null, name);
   }
 
   /** In memory (Node, tests). */
@@ -206,9 +207,17 @@ export class SnapshotStore {
     return new SnapshotStore(null, new Map());
   }
 
-  constructor(dir, mem) {
+  constructor(dir, mem, directoryName = null) {
     this.#dir = dir;
     this.#mem = mem;
+    this.#directoryName = directoryName;
+  }
+
+  /** A live machine may outlast an evicted cache and its directory handle. */
+  async #refreshDirectory() {
+    if (this.#directoryName === null) return;
+    const directory = await snapshotAsync('reacquire snapshot directory', () => opfsDir(this.#directoryName));
+    this.#dir = directory;
   }
 
   async #write(name, bytes) {
@@ -392,6 +401,7 @@ export class SnapshotStore {
    * total length (see `Machine.snapshotSaveTo`).
    */
   async saveStream(key, meta, produce) {
+    await this.#refreshDirectory();
     let size;
     if (!this.#mem) {
       const fh = await snapshotAsync('create staged snapshot', () => this.#dir.getFileHandle(`${key}.new`, { create: true }));
@@ -466,6 +476,7 @@ export class SnapshotStore {
    * replacement leaves staged metadata for explicit recovery.
    */
   async saveTarget(key) {
+    await this.#refreshDirectory();
     if (this.#mem) {
       const file = new MemFile();
       return {

@@ -19,7 +19,10 @@
     "existingPreparedImageChanged": false,
     "optionalRetrySection": "UDPR v1",
     "legacyReadCompatibilityTested": true,
-    "browserRestoreVerified": false
+    "browserRestoreVerified": true,
+    "observedBrowserBuild": "net2",
+    "observedDownloadSeconds": 64,
+    "observedRestoreSeconds": 14.6
   },
   "network": {
     "transientRefusalCodes": [
@@ -37,7 +40,8 @@
       30
     ],
     "replaysDatagrams": false,
-    "backgroundProbes": false
+    "backgroundProbes": false,
+    "localTcpConnections": 64
   },
   "persistence": {
     "stagedMetadataBeforeReplacement": true,
@@ -46,7 +50,8 @@
     "faultInjectionTestsPassed": true,
     "signedInSessionPublished": false,
     "mode": "OPFS with move support",
-    "incompleteCommitLoadsBlocked": true
+    "incompleteCommitLoadsBlocked": true,
+    "reacquiresDirectoryBeforeSave": true
   },
   "input": {
     "focusPreventsScroll": true,
@@ -55,8 +60,8 @@
   },
   "tests": {
     "rustNetworkPassed": 66,
-    "javascriptPassed": 59,
-    "gatewayPassed": 56,
+    "javascriptPassed": 66,
+    "gatewayPassed": 57,
     "siteMetadataVerified": true
   },
   "gameJoinVerified": false,

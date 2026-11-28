@@ -15,7 +15,7 @@ export function gatewayUrl(value, base) {
 export function guestLaunchUrl(href) {
   const page = new URL(href);
   const app = new URL('app/', page);
-  app.searchParams.set('v', 'net2');
+  app.searchParams.set('v', 'net3');
   if (page.searchParams.get('net') === 'offline') app.searchParams.set('net', 'offline');
   else if (page.searchParams.has('gateway')) {
     app.searchParams.set('gateway', gatewayUrl(page.searchParams.get('gateway'), page));

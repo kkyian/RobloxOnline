@@ -125,7 +125,7 @@ import { BlobSource, DiskFeeder, LayoutSource, MemoryCache, OpfsCache, prefetchB
 import { AdbClient } from '../node/adb.mjs';
 import { apkInfo } from '../node/apk.mjs';
 import { ANDROID_DISK, ANDROID_HOME_NS, ANDROID_PARAMS, ANDROID_WAKE, ANDROID_GRAPHICS, BootProgress, GFXSTREAM_PARAMS, gridColors, HOME_DRAW_NS, HOME_MIN_COLORS, HOME_POLL_NS, HOME_QUERY, isHome, machineDevices } from '../node/android.mjs';
-import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net2';
+import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net3';
 import { BackgroundSave } from '../node/background-save.mjs';
 import { down as relayDown, GatewayClient, online as relayOnline } from '../node/relay.mjs?v=udp1';
 import { androidSnapshotKey, checkCachedPrebuilt, downloadPrebuilt, findPrebuilt, PREBUILT_CHUNK, prebuiltBlocksUrl, prebuiltSnapUrl } from '../node/prebuilt.mjs?v=udp1';
@@ -440,7 +440,7 @@ function getSaver() {
     if (typeof Worker === 'undefined' || !wasmModule) return ok(null);
     let w;
     try {
-      w = new Worker(new URL('./save-worker.mjs?v=net2', import.meta.url), { type: 'module' });
+      w = new Worker(new URL('./save-worker.mjs?v=net3', import.meta.url), { type: 'module' });
     } catch (e) {
       status(`snapshots in the foreground: no saver Worker (${e.message ?? e})`);
       return ok(null);

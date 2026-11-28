@@ -25,6 +25,7 @@ export function localOptions(env = process.env) {
       ALLOWED_ORIGINS: env.ALLOWED_ORIGINS ?? DEFAULT_ORIGINS.join(','),
       UDP_ALLOW_CIDRS: env.UDP_ALLOW_CIDRS ?? DEFAULT_UDP_CIDRS.join(','),
       UDP_ALLOW_PORTS: env.UDP_ALLOW_PORTS ?? '3478,49152-65535',
+      LIMIT_CONNS: env.LIMIT_CONNS ?? '64',
       LIMIT_RATE: env.LIMIT_RATE ?? '8388608',
       LIMIT_BURST: env.LIMIT_BURST ?? '16777216',
       LIMIT_BYTES: env.LIMIT_BYTES ?? '2147483648',

@@ -54,5 +54,6 @@
       "runtime-patches/vetro-uniform-blocks.patch",
       "runtime-patches/vetro-udp-recovery.patch"
     ]
-  }
+  },
+  "webVersion": "net3"
 }

@@ -68,7 +68,7 @@ function fixture({ movable = true, previousBytes = oldBytes, previousMeta = oldM
     async removeEntry(name) { check('remove', name); files.delete(name); },
   };
   return {
-    store: new SnapshotStore(directory, null), files, faults, calls,
+    store: new SnapshotStore(directory, null), directory, files, faults, calls,
     bytes: (name) => files.get(`${key}.${name}`)?.file.bytes(),
     json: (name = 'json') => JSON.parse(new TextDecoder().decode(files.get(`${key}.${name}`).file.bytes())),
   };
@@ -197,4 +197,90 @@ test('deferred abort removes an incomplete stage while preserving the old pair',
   await target.abort();
   assert.equal(f.files.has(`${key}.new`), false);
   assertOldPair(f);
+});
+
+function storageFixture(t, directory) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const state = { directory, rootCalls: 0, directoryCalls: 0, failAt: null };
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { storage: { async getDirectory() {
+      state.rootCalls++;
+      if (state.failAt === 'root') throw new DOMException('fixture root unavailable', 'NotFoundError');
+      return { async getDirectoryHandle(name, options) {
+        state.directoryCalls++;
+        assert.equal(name, 'fixture-snapshots');
+        assert.deepEqual(options, { create: true });
+        if (state.failAt === 'directory') throw new DOMException('fixture directory unavailable', 'NotAllowedError');
+        return state.directory;
+      } };
+    } } },
+  });
+  t.after(() => {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete globalThis.navigator;
+  });
+  return state;
+}
+
+for (const mode of ['stream', 'target']) {
+  test(`${mode}: an OPFS store reacquires its directory after eviction without losing pending guards`, async (t) => {
+    let staleLookups = 0;
+    const stale = { async getFileHandle() {
+      staleLookups++;
+      throw new DOMException('fixture directory evicted', 'NotFoundError');
+    } };
+    const storage = storageFixture(t, stale);
+    const store = await SnapshotStore.opfs('fixture-snapshots');
+    assert.equal(await store.loadMeta(key), null);
+    assert.equal(staleLookups, 2); // Missing marker, then missing metadata on the detached handle.
+    const fresh = fixture();
+    fresh.files.clear(); // The origin's evicted cache has no old checkpoint files.
+    storage.directory = fresh.directory;
+    fresh.store = store;
+    assert.equal(await save(fresh, mode), newBytes.length);
+    assert.equal(storage.rootCalls, 2);
+    assert.equal(storage.directoryCalls, 2);
+    assert.equal(staleLookups, 2);
+    assert.deepEqual(await store.load(key), { meta: { ...newMeta, size: newBytes.length }, bytes: newBytes });
+    fresh.faults.set(`move:${key}.new.json`, 'NotFoundError');
+    await assert.rejects(save(fresh, mode), { snapshotStage: 'replace metadata' });
+    assert.equal(await store.load(key), null);
+    assert.equal(await store.loadMeta(key), null);
+    await assert.rejects(store.readMeta(key, { strict: true }), { snapshotStage: 'incomplete commit' });
+  });
+
+  for (const failAt of ['root', 'directory']) {
+    test(`${mode}: failed ${failAt} refresh leaves completed staging files untouched`, async (t) => {
+      const f = fixture();
+      f.faults.set(`move:${key}.new`, 'NotFoundError');
+      await assert.rejects(save(f, mode), { snapshotStage: 'replace snapshot' });
+      const stagedMeta = f.bytes('new.json');
+      const storage = storageFixture(t, f.directory);
+      f.store = await SnapshotStore.opfs('fixture-snapshots');
+      storage.failAt = failAt;
+      const callsBefore = f.calls.length;
+      await assert.rejects(save(f, mode), (error) => {
+        assert.equal(error.snapshotStage, 'reacquire snapshot directory');
+        assert.equal(error.cause.name, failAt === 'root' ? 'NotFoundError' : 'NotAllowedError');
+        return true;
+      });
+      assert.equal(f.calls.length, callsBefore);
+      assertOldPair(f);
+      assert.deepEqual(f.bytes('new'), newBytes);
+      assert.deepEqual(f.bytes('new.json'), stagedMeta);
+    });
+  }
+}
+
+test('direct-constructor and memory stores do not depend on navigator storage', async (t) => {
+  const storage = storageFixture(t, null);
+  storage.failAt = 'root';
+  for (const mode of ['stream', 'target']) {
+    await save(fixture(), mode);
+    const memory = { store: SnapshotStore.memory() };
+    await save(memory, mode);
+    assert.deepEqual((await memory.store.load(key)).bytes, newBytes);
+  }
+  assert.equal(storage.rootCalls, 0);
 });

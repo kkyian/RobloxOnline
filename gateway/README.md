@@ -21,6 +21,11 @@ Use an HTTP or HTTPS page; opening `index.html` as a `file:` URL does not
 provide the required page origin. Chrome may request local-network access
 when the public GitHub Pages site connects to this loopback service.
 
+The local launcher permits 64 concurrent TCP connections per session,
+shared across its lanes. A local Android app-start test exhausted the
+previous shared cap of 32. `LIMIT_CONNS` overrides this local default;
+the per-lane cap and the generic ledger default remain 32.
+
 ## UDP destinations
 
 The local launcher defaults to four Roblox-owned AS22697 IPv4 prefixes
