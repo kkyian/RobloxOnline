@@ -4,7 +4,7 @@
   "sourceCommit": "ce9f7a8f1c303ef9d4ab98e4678994559791b1d9",
   "roblox": {
     "included": true,
-    "preinstalledSnapshot": false,
+    "preinstalledSnapshot": true,
     "version": "2.748.1527",
     "package": "com.roblox.client",
     "url": "assets/roblox/Roblox.apk",
@@ -16,5 +16,12 @@
   },
   "guestInternet": false,
   "gameplayVerified": false,
-  "androidBootVerified": true
+  "androidBootVerified": true,
+  "snapshot": {
+    "key": "1779b7baf2263ed9b05d78ae538c0480",
+    "size": 1370613432,
+    "sha256": "d79f6d0ed62bf6c607b9559db0153563606a499338cd5147a54f7ffdae195dc0",
+    "capturedInBrowser": true,
+    "restoreVerified": false
+  }
 }
