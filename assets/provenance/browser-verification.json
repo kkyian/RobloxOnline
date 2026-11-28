@@ -14,5 +14,10 @@
   "preinstalledImageCaptured": true,
   "snapshotSha256": "d79f6d0ed62bf6c607b9559db0153563606a499338cd5147a54f7ffdae195dc0",
   "snapshotSize": 1370613432,
-  "preinstalledImageRestoreVerified": false
+  "preinstalledImageRestoreVerified": true,
+  "publicSite": "https://kkyian.github.io/RobloxOnline/",
+  "publicAndroidBootVerified": true,
+  "publicPackageCheckVerified": true,
+  "publicLaunchVerified": false,
+  "publicLaunchCheck": "Browser test transport disconnected after Open Roblox was requested."
 }

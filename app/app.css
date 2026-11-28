@@ -1294,3 +1294,5 @@ button.quiet,
 
 /* Browser Android shell */
 .included-app-status{margin:.5rem 1rem;color:#b4cfc7;font-size:.875rem}body>header .header-links{display:none}#android-box,#catalog-box,#apk-drop{display:none!important}
+body[data-mode='simple'] #screen-wrap{width:fit-content;max-width:100%}
+body[data-mode='simple'] #screen{width:auto;max-width:100%;max-height:calc(100dvh - 210px)}
