@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "observedOn": "2026-11-29",
+  "webVersion": "net5",
+  "core": "wasm/vetro_wasm_net2.wasm",
+  "scope": "One experience opened from the test account\u2019s owned-place launch link",
+  "temporarySession": true,
+  "originalApkChanged": false,
+  "publishedFactoryImageChanged": false,
+  "normalQuickLoginVerified": true,
+  "worldRendered": true,
+  "connection": {
+    "gateway": "local TCP/DNS/UDP gateway",
+    "bidirectionalGameTrafficObserved": true,
+    "observedConnectedSeconds": 197,
+    "laneFailuresDuringObservation": 0,
+    "disconnectObservedDuringObservation": false,
+    "hostClockReady": true
+  },
+  "input": {
+    "touchControlResponsesObserved": true,
+    "characterMovementVerified": false,
+    "cameraMovementVerified": false
+  },
+  "rendering": {
+    "lightingCorrect": false,
+    "observedErrors": [
+      "vertex shader uint/int arithmetic rejected",
+      "framebuffer attachment without a bound framebuffer",
+      "unsupported texture parameter"
+    ]
+  },
+  "privateIdentityPublished": false,
+  "gameJoinVerified": true,
+  "gameplayVerified": false,
+  "generalPublicGameCompatibilityVerified": false
+}

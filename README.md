@@ -77,7 +77,12 @@ the gateway needs a network-capable server. `?net=offline` disables it.
 
 ## Current limitations
 
-Roblox gameplay is not verified. The official client can reject emulators
+The November 29 browser test joined an experience through the account's
+owned-place link and kept bidirectional game traffic active for over three
+minutes. The world loads, but lighting renders incorrectly and character
+movement is still being checked. See the [current join record](assets/provenance/browser-game-join-verification.json).
+
+Roblox gameplay is not fully verified. The official client can reject emulators
 or devices that fail integrity checks. Preinstalling the app does not remove
 those checks. No client patches or bypasses are included.
 

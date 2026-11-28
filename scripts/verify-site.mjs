@@ -11,6 +11,9 @@ assert.equal(build.androidBootVerified,true,'Android boot has not been verified'
 assert.equal(build.roblox.preinstalledSnapshot,true,'The published image must already contain Roblox');
 assert.equal(build.roblox.installationVerified,true,'Roblox installation has not been verified');
 assert.equal(build.roblox.package, 'com.roblox.client');
+const joinVerification = await json(build.network.gameJoinVerification);
+assert.equal(joinVerification.gameJoinVerified, build.network.gameJoinVerified);
+assert.equal(joinVerification.gameplayVerified, build.gameplayVerified);
 assert.equal(build.roblox.sha256, '6674ca356ed366c3b30f03112c859422e22cb436c850a48a04b6598f35fad786');
 const provenance = await json('assets/provenance/roblox-verification.json');
 assert.equal(provenance.apksignerExit,0);

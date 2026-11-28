@@ -20,8 +20,8 @@
     "assetFetchPassed": 7,
     "temporarySessionPassed": 7
   },
-  "browserControlsVerified": false,
-  "gameJoinVerified": false,
+  "browserControlsVerified": true,
+  "gameJoinVerified": true,
   "gameplayVerified": false,
   "temporarySession": {
     "query": "temporary=1",
@@ -29,11 +29,15 @@
     "opfsEnabled": false,
     "manualSavesEnabled": false,
     "automaticSavesEnabled": false,
-    "factoryBufferReleasedAfterRestore": true
+    "factoryBufferReleasedAfterRestore": true,
+    "browserRestoreVerified": true,
+    "observedDownloadSeconds": 62,
+    "observedRestoreSeconds": 3.5
   },
   "assetTransfer": {
     "perObjectInactivityMs": 30000,
     "slowTransferRegressionVerified": true,
     "resumedVerifiedChunksPreserved": true
-  }
+  },
+  "gameJoinVerification": "assets/provenance/browser-game-join-verification.json"
 }
