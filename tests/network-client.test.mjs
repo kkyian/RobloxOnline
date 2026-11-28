@@ -18,7 +18,7 @@ const tcp = (id) => bytes(OP.CONNECT, id, [93, 184, 215, 14, 0, 80]);
 const binary = (socket) => socket.sent.filter((item) => typeof item !== 'string');
 const settle = async () => { await immediate(); await immediate(); };
 
-function harness(t, { laneConns = 5 } = {}) {
+function harness(t, { laneConns = 5, now = () => Date.now() } = {}) {
   const sockets = [];
   const requests = [];
   class Socket {
@@ -48,6 +48,7 @@ function harness(t, { laneConns = 5 } = {}) {
   }
   const client = new GatewayClient('https://relay.example.test', {
     WebSocketImpl: Socket,
+    now,
     fetchImpl: async (url, options) => {
       requests.push({ url, options });
       return { ok: true, json: async () => ({ token: 'synthetic-test-token', expires: Date.now() + 600000, lanes: 8, laneConns }) };
@@ -188,6 +189,56 @@ test('lane closure cleans TCP and UDP and ignores late packets', async (t) => {
   assert.deepEqual(h.client.take(), []);
 });
 
+test('a later same-id UDP send recreates transport state after a transient refusal', async (t) => {
+  for (const reason of [1, 4, 7]) {
+    const h = harness(t);
+    const socket = await h.startUdp();
+    socket.emit(bytes(OP.UDP_REFUSED, 7, [reason]));
+    assert.deepEqual(h.client.take().map((packet) => [...packet]), [[OP.UDP_REFUSED, 0, 0, 0, 7, reason]]);
+    assert.equal(h.client.status().udpFlows, 0);
+    socket.emit(bytes(OP.UDP_RECV, 7, [99]));
+    assert.deepEqual(h.client.take(), []);
+    // Rust decides when retry is due. The client does not replay the packet
+    // that failed or keep an old destination mapping alive during cooldown.
+    h.client.fromMachine([udp(7, { data: [2] })]);
+    assert.equal(h.client.status().udpFlows, 1);
+    assert.deepEqual(binary(socket).map((packet) => [packet[0], idOf(packet), packet.at(-1)]), [[OP.UDP_SEND, 7, 2]]);
+    socket.emit(bytes(OP.UDP_RECV, 7, [3]));
+    assert.deepEqual(h.client.take().map((packet) => [...packet]), [[OP.UDP_RECV, 0, 0, 0, 7, 3]]);
+  }
+});
+
+test('UDP recovers on the same guest id after a restarted gateway rejects its old session', async (t) => {
+  let now = 0;
+  const h = harness(t, { now: () => now });
+  const old = await h.startUdp();
+  old.close();
+  assert.deepEqual(h.client.take().map((packet) => [...packet]), [[OP.UDP_REFUSED, 0, 0, 0, 7, 7]]);
+  h.client.fromMachine([udp(7, { data: [2] })]);
+  await settle();
+  const refused = h.sockets[1];
+  refused.onerror();
+  assert.equal(refused.closed, true);
+  assert.equal(h.client.status().state, 'unreachable');
+  assert.deepEqual(h.client.take().map((packet) => [...packet]), [[OP.UDP_REFUSED, 0, 0, 0, 7, 7]]);
+  h.client.fromMachine([udp(7, { data: [3] })]);
+  assert.equal(h.sockets.length, 2);
+  h.client.take();
+  now = 1000;
+  h.client.fromMachine([udp(7, { data: [4] })]);
+  await settle();
+  const current = h.sockets[2];
+  current.hello({ udp: true });
+  assert.equal(h.requests.length, 2, 'failed upgrade renews the session');
+  assert.deepEqual(binary(current).map((packet) => [packet[0], idOf(packet), packet.at(-1)]), [[OP.UDP_SEND, 7, 4]]);
+  old.emit(bytes(OP.UDP_RECV, 7, [98]));
+  refused.emit(bytes(OP.UDP_RECV, 7, [99]));
+  assert.deepEqual(h.client.take(), []);
+  current.emit(bytes(OP.UDP_RECV, 7, [5]));
+  assert.deepEqual(h.client.take().map((packet) => [...packet]), [[OP.UDP_RECV, 0, 0, 0, 7, 5]]);
+  assert.equal(h.client.status().udpFlows, 1);
+});
+
 test('reset drops pending data and does not leak the before-hello quota', async (t) => {
   const h = harness(t);
   h.client.fromMachine(Array.from({ length: 64 }, () => udp(7)));
@@ -225,14 +276,14 @@ test('launcher forwards the approved gateway and its own version only', () => {
   const launch = guestLaunchUrl(source.href);
   assert.equal(launch.origin + launch.pathname, 'https://kkyian.github.io/RobloxOnline/app/');
   assert.equal(launch.searchParams.get('gateway'), 'https://relay.example.test/path');
-  assert.equal(launch.searchParams.get('v'), 'gfx1');
+  assert.equal(launch.searchParams.get('v'), 'net2');
   assert.deepEqual([...launch.searchParams.keys()].sort(), ['gateway', 'v']);
 });
 
 test('offline explicitly overrides gateway and never forwards build controls', () => {
   const launch = guestLaunchUrl('https://kkyian.github.io/RobloxOnline/?net=offline&gateway=javascript:bad&prepare=1&buildToken=private&v=wrong');
   assert.equal(launch.searchParams.get('net'), 'offline');
-  assert.equal(launch.searchParams.get('v'), 'gfx1');
+  assert.equal(launch.searchParams.get('v'), 'net2');
   assert.deepEqual([...launch.searchParams.keys()].sort(), ['net', 'v']);
   assert.throws(() => guestLaunchUrl('https://kkyian.github.io/RobloxOnline/?gateway=http://192.168.1.1'));
 });

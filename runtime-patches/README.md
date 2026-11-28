@@ -1,7 +1,8 @@
 # Vetro runtime patches
 
-The current core includes the UDP relay patch and the uniform-block
-reflection fix described below. Both apply to the same upstream commit.
+The current core includes the UDP relay patch, uniform-block reflection
+fix and transient UDP recovery described below. Apply them in that order
+to the same upstream commit.
 
 ## UDP relay
 
@@ -28,6 +29,7 @@ cd Vetro-udp
 git checkout --detach ce9f7a8f1c303ef9d4ab98e4678994559791b1d9
 git apply ../RobloxOnline/runtime-patches/vetro-udp.patch
 git apply ../RobloxOnline/runtime-patches/vetro-uniform-blocks.patch
+git apply ../RobloxOnline/runtime-patches/vetro-udp-recovery.patch
 cargo +nightly-2026-09-15 test --locked -p vetro-net
 cargo +nightly-2026-09-15 test --locked -p vetro-gfxstream
 cargo +nightly-2026-09-15 build --locked --release --target wasm32-unknown-unknown -p vetro-wasm
@@ -112,3 +114,28 @@ restoration and the uniform-block regression.
 [Graphics source and artifact digests](graphics-source-sha256.json) identify
 the patch and rebuilt `wasm/vetro_wasm_gfx1.wasm` core. The original APK and
 its certificate checks are unchanged.
+
+## Transient UDP recovery
+
+`vetro-udp-recovery.patch` fixes a refused UDP target that previously stayed
+blocked while guest traffic kept its flow alive. Temporary `Unreachable`,
+`Limit` and `Down` responses now allow a fresh guest datagram to retry the
+same destination after 1, 2, 4, 8, 16 and at most 30 seconds of guest time.
+Duplicate refusals do not postpone the deadline. A valid reply resets the
+backoff. The runtime stores no datagrams for replay and sends no background
+probes. Port, address, platform and resolution refusals remain blocked.
+
+The patch adds optional `UDPR` retry state while preserving snapshot format
+4 and the existing `GWAY` and `UDPG` representation. The new core reads older
+snapshots. An older core cannot read a newly saved state containing `UDPR`;
+such a state requires this runtime. Old saved refusals have no recorded
+reason and remain blocked conservatively.
+
+All 66 Rust network tests passed, including cooldown recovery, hard policy
+refusals, bounds, legacy snapshots, retry round trips and malformed state.
+JavaScript relay regressions also cover a refusal and a lost gateway lane
+followed by a fresh send with the same flow ID.
+
+[Source and artifact digests](udp-recovery-source-sha256.json) identify
+`wasm/vetro_wasm_net2.wasm`. The patch was applied to fresh copies of the
+previous source and every resulting file matched its recorded digest.

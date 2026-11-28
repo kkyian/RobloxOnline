@@ -1,0 +1,54 @@
+{
+  "format": 1,
+  "baseRepository": "https://github.com/1vcian/Vetro",
+  "baseCommit": "ce9f7a8f1c303ef9d4ab98e4678994559791b1d9",
+  "toolchain": "nightly-2026-09-15",
+  "basePatches": [
+    "vetro-udp.patch",
+    "vetro-uniform-blocks.patch"
+  ],
+  "baseWasmSha256": "57272ebdaf0d19e8e9d98dfe9175979c43e2883f424f9457a045ce823a50c8b3",
+  "patch": "vetro-udp-recovery.patch",
+  "patchSha256": "65c3ddf8d360eecc5ea0fbe679c98ee9bee0d8199d74622c20c88146cb8c4f58",
+  "files": [
+    {
+      "path": "crates/vetro-net/src/uplink.rs",
+      "originalSha256": "205f2e0fa463e5ac98d12329c5119e31e016c974c164ca30b6316e4c09e9cd8b",
+      "appliedSha256": "73843faf9c41b47fcd0d9ba0134130589fc182b6b10510487390e5970ccdddf5"
+    },
+    {
+      "path": "crates/vetro-net/tests/relay.rs",
+      "originalSha256": "374eca351020c3236d1059b50f461b0c15c8b86752407830786e7b7fb6d39bb7",
+      "appliedSha256": "a3863cf884fa0a2dc9ee263e6c9da36197a0eef797dfe5e9297734476a9d49b3"
+    }
+  ],
+  "verifiedPatchApplies": true,
+  "networkTestsPassed": 66,
+  "wasmFile": "wasm/vetro_wasm_net2.wasm",
+  "wasmSize": 3375090,
+  "wasmSha256": "dafcec975b7913c2b7a93c51328838849d8c5dc2b0c18eed841eadef4cdd18ea",
+  "snapshotFormat": 4,
+  "snapshotConfig": "9a08be2d89bb31cd",
+  "optionalRetrySection": "UDPR v1",
+  "transientRefusalCodes": [
+    1,
+    4,
+    7
+  ],
+  "hardRefusalCodes": [
+    2,
+    3,
+    5,
+    6
+  ],
+  "retryDelaysGuestSeconds": [
+    1,
+    2,
+    4,
+    8,
+    16,
+    30
+  ],
+  "datagramReplay": false,
+  "backgroundProbes": false
+}

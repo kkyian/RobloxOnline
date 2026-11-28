@@ -374,7 +374,7 @@ function slotFor(id) {
 }
 
 screen.addEventListener('pointerdown', (e) => {
-  screen.focus();
+  screen.focus({ preventScroll: true });
   screen.setPointerCapture(e.pointerId);
   e.preventDefault();
   const [x, y] = abs(e);
@@ -899,7 +899,7 @@ async function start() {
     prepare: q.get('prepare') === '1',
     // ADR 0042: the threads build (shared memory) for parallel cores or when
     // asked for (`?threads=1`); it needs cross-origin isolation.
-    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm_gfx1.wasm', location.href).href,
+    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm_net2.wasm', location.href).href,
     cpus,
     kernel,
     initrd: source('initrdUrl', 'initrdFile'),
@@ -978,7 +978,7 @@ async function start() {
     // This build includes one pinned app; no external app catalog is loaded.
   }
   startedAt = performance.now();
-  worker = new Worker(new URL('./worker.mjs?v=udp1', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./worker.mjs?v=net2', import.meta.url), { type: 'module' });
   worker.onmessage = (e) => {
     const msg = e.data;
     if (panels.onMessage(msg) && msg.type !== 'replay-started' && msg.type !== 'replay-ended') return;

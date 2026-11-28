@@ -41,16 +41,18 @@
     "guestClockVerified": true,
     "androidHttpsVerified": true,
     "browserVerification": "assets/provenance/browser-startup-verification.json",
-    "gameJoinVerification": "assets/provenance/game-join-verification.json"
+    "gameJoinVerification": "assets/provenance/game-join-verification.json",
+    "udpRecoveryVerification": "assets/provenance/udp-recovery-verification.json"
   },
   "core": {
-    "file": "wasm/vetro_wasm_gfx1.wasm",
-    "sha256": "57272ebdaf0d19e8e9d98dfe9175979c43e2883f424f9457a045ce823a50c8b3",
-    "size": 3368813,
+    "file": "wasm/vetro_wasm_net2.wasm",
+    "sha256": "dafcec975b7913c2b7a93c51328838849d8c5dc2b0c18eed841eadef4cdd18ea",
+    "size": 3375090,
     "sourcePatch": "runtime-patches/vetro-udp.patch",
     "sourcePatches": [
       "runtime-patches/vetro-udp.patch",
-      "runtime-patches/vetro-uniform-blocks.patch"
+      "runtime-patches/vetro-uniform-blocks.patch",
+      "runtime-patches/vetro-udp-recovery.patch"
     ]
   }
 }

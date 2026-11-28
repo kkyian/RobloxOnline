@@ -1,0 +1,64 @@
+{
+  "format": 1,
+  "observedOn": "2026-11-29",
+  "scope": "runtime recovery and browser persistence changes",
+  "core": {
+    "file": "wasm/vetro_wasm_net2.wasm",
+    "sha256": "dafcec975b7913c2b7a93c51328838849d8c5dc2b0c18eed841eadef4cdd18ea",
+    "size": 3375090,
+    "sourcePatch": "runtime-patches/vetro-udp.patch",
+    "sourcePatches": [
+      "runtime-patches/vetro-udp.patch",
+      "runtime-patches/vetro-uniform-blocks.patch",
+      "runtime-patches/vetro-udp-recovery.patch"
+    ]
+  },
+  "snapshot": {
+    "format": 4,
+    "config": "9a08be2d89bb31cd",
+    "existingPreparedImageChanged": false,
+    "optionalRetrySection": "UDPR v1",
+    "legacyReadCompatibilityTested": true,
+    "browserRestoreVerified": false
+  },
+  "network": {
+    "transientRefusalCodes": [
+      1,
+      4,
+      7
+    ],
+    "hardPolicyRefusalsRetry": false,
+    "retryDelaysGuestSeconds": [
+      1,
+      2,
+      4,
+      8,
+      16,
+      30
+    ],
+    "replaysDatagrams": false,
+    "backgroundProbes": false
+  },
+  "persistence": {
+    "stagedMetadataBeforeReplacement": true,
+    "oldFilesDeletedBeforeReplacement": false,
+    "completedStagesKeptOnCommitFailure": true,
+    "faultInjectionTestsPassed": true,
+    "signedInSessionPublished": false,
+    "mode": "OPFS with move support",
+    "incompleteCommitLoadsBlocked": true
+  },
+  "input": {
+    "focusPreventsScroll": true,
+    "coordinateRotationChanged": false,
+    "actualGameplayInputVerified": false
+  },
+  "tests": {
+    "rustNetworkPassed": 66,
+    "javascriptPassed": 59,
+    "gatewayPassed": 56,
+    "siteMetadataVerified": true
+  },
+  "gameJoinVerified": false,
+  "gameplayVerified": false
+}

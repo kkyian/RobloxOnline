@@ -54,6 +54,9 @@ Android’s clock is synchronized with the computer before Roblox opens and
 while Android runs. Restored snapshots can otherwise retain an old date,
 which prevents HTTPS certificate checks from succeeding.
 
+Temporary UDP refusals now retry fresh guest traffic with a bounded delay
+after a gateway interruption. Destination-policy refusals remain blocked.
+
 `node scripts/check-network.mjs` checks DNS and certificate-verified HTTPS
 from the host through the running gateway; it does not test Android’s clock
 or Android HTTPS. The automated UDP tests use a real local echo

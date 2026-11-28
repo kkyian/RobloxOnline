@@ -1,0 +1,376 @@
+--- a/crates/vetro-net/src/uplink.rs
++++ b/crates/vetro-net/src/uplink.rs
+@@ -34,11 +34,22 @@
+ /// Bound both active generic UDP targets and pending datagrams. DNS shares
+ /// the incoming queue; an unresponsive guest cannot accumulate replies.
+ const MAX_UDP_PENDING: usize = 256;
++const UDP_RETRY_MIN_US: u64 = 1_000_000;
++const UDP_RETRY_MAX_US: u64 = 30_000_000;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct UdpRetry {
++    delay_us: u64,
++    /// Input has no clock. The next guest send starts the cooldown, so
++    /// retries use only virtual time and never replay a saved datagram.
++    retry_at: Option<VirtualTime>,
++}
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ struct UdpTarget {
+     dst: SocketAddrV4,
+     refused: bool,
++    retry: Option<UdpRetry>,
+ }
+ 
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+@@ -243,18 +254,29 @@
+                 {
+                     return false;
+                 }
++                // An authenticated reply proves this target is reachable.
++                self.udp_targets.get_mut(&id).expect("issued target").retry = None;
+                 if self.udp_in.len() >= MAX_UDP_PENDING {
+                     self.stats.udp_dropped += 1;
+                     return false;
+                 }
+                 self.udp_in.push_back((id, data));
+             }
+-            Frame::UdpRefused { id, .. } => {
++            Frame::UdpRefused { id, reason } => {
+                 let Some(target) = self.udp_targets.get_mut(&u64::from(id)) else { return false };
+                 if target.refused {
+                     return false;
+                 }
+                 target.refused = true;
++                target.retry = match reason {
++                    Refusal::Unreachable | Refusal::Limit | Refusal::Down => Some(UdpRetry {
++                        delay_us: target.retry.map_or(UDP_RETRY_MIN_US, |retry| {
++                            retry.delay_us.saturating_mul(2).min(UDP_RETRY_MAX_US)
++                        }),
++                        retry_at: None,
++                    }),
++                    Refusal::Port | Refusal::Address | Refusal::Platform | Refusal::Resolve => None,
++                };
+                 self.stats.udp_dropped += 1;
+             }
+             Frame::Dns { answer: false, .. }
+@@ -422,17 +444,27 @@
+                     self.stats.udp_dropped += 1;
+                     return;
+                 }
+-                if let Some(target) = self.udp_targets.get(&id) {
+-                    if target.dst != flow.remote || target.refused {
++                if let Some(target) = self.udp_targets.get_mut(&id) {
++                    if target.dst != flow.remote {
+                         self.stats.udp_dropped += 1;
+                         return;
++                    }
++                    if target.refused {
++                        let ready = target.retry.as_mut().is_some_and(|retry| {
++                            now >= *retry.retry_at.get_or_insert_with(|| now.after(retry.delay_us))
++                        });
++                        if !ready {
++                            self.stats.udp_dropped += 1;
++                            return;
++                        }
++                        target.refused = false;
+                     }
+                 } else {
+                     if self.udp_targets.len() >= MAX_UDP_PENDING {
+                         self.stats.udp_dropped += 1;
+                         return;
+                     }
+-                    self.udp_targets.insert(id, UdpTarget { dst: flow.remote, refused: false });
++                    self.udp_targets.insert(id, UdpTarget { dst: flow.remote, refused: false, retry: None });
+                 }
+                 self.send_udp(Frame::UdpSend { id: wire_id(id), dst: flow.remote, data: data.to_vec() });
+             }
+@@ -512,6 +544,24 @@
+                 });
+             });
+         }
++        // Optional retry state leaves GWAY and UDPG v1 byte-for-byte intact.
++        // Old snapshots have no refusal reason, so their refused targets
++        // remain hard refusals when this extension is absent.
++        let retries: Vec<_> = self
++            .udp_targets
++            .iter()
++            .filter_map(|(id, target)| target.retry.map(|retry| (*id, retry)))
++            .collect();
++        if !retries.is_empty() {
++            w.section(b"UDPR", |w| {
++                w.u8(1);
++                w.seq(retries, |w, (id, retry)| {
++                    w.u64(id);
++                    w.u64(retry.delay_us);
++                    w.opt_u64(retry.retry_at.map(VirtualTime::as_micros));
++                });
++            });
++        }
+     }
+ 
+     fn restore(&mut self, r: &mut Reader<'_>) -> Result<()> {
+@@ -560,7 +610,7 @@
+                 let id = r.u64()?;
+                 let ip = Ipv4Addr::new(r.u8()?, r.u8()?, r.u8()?, r.u8()?);
+                 let dst = SocketAddrV4::new(ip, r.u16()?);
+-                Ok((id, UdpTarget { dst, refused: r.bool()? }))
++                Ok((id, UdpTarget { dst, refused: r.bool()?, retry: None }))
+             })?;
+             if targets.len() > MAX_UDP_PENDING {
+                 return Err(vetro_snapshot::Error::invalid("UDP gateway bounds"));
+@@ -576,6 +626,36 @@
+                 {
+                     return Err(vetro_snapshot::Error::invalid("UDP gateway target"));
+                 }
++            }
++            u.finish()?;
++        }
++        if r.peek_tag() == Some(*b"UDPR") {
++            let mut u = r.section(b"UDPR")?;
++            if u.u8()? != 1 {
++                return Err(vetro_snapshot::Error::invalid("UDP retry version"));
++            }
++            let count = u.len_of(17)?;
++            if count == 0 || count > MAX_UDP_PENDING {
++                return Err(vetro_snapshot::Error::invalid("UDP retry bounds"));
++            }
++            for _ in 0..count {
++                let id = u.u64()?;
++                let delay_us = u.u64()?;
++                let retry_at = u.opt_u64()?.map(VirtualTime::from_micros);
++                if !matches!(
++                    delay_us,
++                    1_000_000 | 2_000_000 | 4_000_000 | 8_000_000 | 16_000_000 | 30_000_000
++                ) {
++                    return Err(vetro_snapshot::Error::invalid("UDP retry delay"));
++                }
++                let target = self
++                    .udp_targets
++                    .get_mut(&id)
++                    .ok_or_else(|| vetro_snapshot::Error::invalid("UDP retry target"))?;
++                if target.retry.is_some() || (!target.refused && retry_at.is_none()) {
++                    return Err(vetro_snapshot::Error::invalid("UDP retry state"));
++                }
++                target.retry = Some(UdpRetry { delay_us, retry_at });
+             }
+             u.finish()?;
+         }
+@@ -646,4 +726,127 @@
+         let mut restored = online();
+         assert!(restored.restore(&mut Reader::new(&bytes)).is_err());
+     }
+-}
++
++    fn snapshot(u: &Uplink) -> Vec<u8> {
++        let mut writer = Writer::new();
++        u.save(&mut writer);
++        writer.into_bytes()
++    }
++
++    fn restore(bytes: &[u8]) -> Result<Uplink> {
++        let mut u = online();
++        let mut reader = Reader::new(bytes);
++        u.restore(&mut reader)?;
++        reader.finish()?;
++        Ok(u)
++    }
++
++    #[test]
++    fn retry_state_is_bounded_by_targets_and_close_or_down_releases_it() {
++        let mut u = online();
++        for id in 1..=MAX_UDP_PENDING as u64 {
++            u.udp_send(VirtualTime(0), id, flow(50000), b"first");
++        }
++        u.take_outbox();
++        for id in 1..=MAX_UDP_PENDING as u64 {
++            assert!(u.input(Frame::UdpRefused { id: id as u32, reason: Refusal::Limit }));
++            u.udp_send(VirtualTime(1), id, flow(50000), b"start cooldown");
++        }
++        assert!(u.udp_targets.values().all(|target| target.retry.is_some()));
++        assert_eq!(u.udp_targets.len(), MAX_UDP_PENDING);
++        u.udp_send(VirtualTime(2), 999, flow(50000), b"over bound");
++        assert!(!u.input(Frame::UdpRefused { id: 999, reason: Refusal::Limit }));
++        assert!(u.take_outbox().is_empty());
++        u.udp_close(VirtualTime(3), 1);
++        assert!(!u.udp_targets.contains_key(&1));
++        u.take_outbox();
++        u.udp_send(VirtualTime(4), 999, flow(50000), b"released place");
++        assert_eq!(u.take_outbox().len(), 1);
++        assert_eq!(u.udp_targets.len(), MAX_UDP_PENDING);
++        assert!(u.input(Frame::Down));
++        assert!(u.udp_targets.is_empty());
++        u.udp_send(VirtualTime(5), 2, flow(50000), b"new gateway");
++        assert_eq!(u.take_outbox().len(), 1);
++        assert_eq!(u.udp_targets[&2].retry, None);
++    }
++
++    #[test]
++    fn retry_snapshot_preserves_deadlines_and_legacy_refusal_stays_hard() {
++        let mut u = online();
++        u.udp_send(VirtualTime(0), 1, flow(50000), b"first");
++        u.take_outbox();
++        assert!(!snapshot(&u).windows(4).any(|tag| tag == b"UDPR"));
++        assert!(u.input(Frame::UdpRefused { id: 1, reason: Refusal::Down }));
++        let pending = snapshot(&u);
++        let extension = pending.windows(4).position(|tag| tag == b"UDPR").unwrap();
++        let mut copy = restore(&pending).unwrap();
++        assert_eq!(snapshot(&copy), pending);
++        // The prefix is exactly the existing GWAY/UDPG representation.
++        // A legacy refused bool has no reason and must not become retryable.
++        let legacy = &pending[..extension];
++        let mut old = restore(legacy).unwrap();
++        assert_eq!(snapshot(&old), legacy);
++        old.udp_send(VirtualTime::from_secs(100), 1, flow(50000), b"still refused");
++        assert!(old.take_outbox().is_empty());
++        assert_eq!(old.udp_targets[&1].retry, None);
++
++        for uplink in [&mut u, &mut copy] {
++            uplink.udp_send(VirtualTime::from_millis(100), 1, flow(50000), b"start cooldown");
++            assert!(uplink.take_outbox().is_empty());
++        }
++        let scheduled = snapshot(&u);
++        assert_eq!(snapshot(&copy), scheduled);
++        copy = restore(&scheduled).unwrap();
++        assert_eq!(snapshot(&copy), scheduled);
++        for uplink in [&mut u, &mut copy] {
++            // Attempting to change the remote cannot change the cooldown.
++            uplink.udp_send(VirtualTime::from_millis(1098), 1, flow(50001), b"wrong remote");
++            uplink.udp_send(VirtualTime::from_millis(1099), 1, flow(50000), b"too early");
++            assert!(uplink.take_outbox().is_empty());
++            uplink.udp_send(VirtualTime::from_millis(1100), 1, flow(50000), b"fresh");
++        }
++        assert_eq!(u.take_outbox(), copy.take_outbox());
++        let awaiting_reply = snapshot(&u);
++        copy = restore(&awaiting_reply).unwrap();
++        assert_eq!(snapshot(&copy), awaiting_reply);
++        assert!(copy.input(Frame::UdpRecv { id: 1, data: b"recovered".to_vec() }));
++        assert_eq!(copy.udp_targets[&1].retry, None);
++        assert!(!snapshot(&copy).windows(4).any(|tag| tag == b"UDPR"));
++    }
++
++    #[test]
++    fn malformed_retry_snapshots_are_rejected_before_allocating_retry_state() {
++        let mut u = online();
++        u.udp_send(VirtualTime(0), 1, flow(50000), b"first");
++        u.take_outbox();
++        let active = snapshot(&u);
++        assert!(u.input(Frame::UdpRefused { id: 1, reason: Refusal::Limit }));
++        let bytes = snapshot(&u);
++        let at = bytes.windows(4).position(|tag| tag == b"UDPR").unwrap();
++        let legacy = &bytes[..at];
++        let make = |prefix: &[u8], version, entries: Vec<(u64, u64, Option<u64>)>| {
++            let mut writer = Writer::new();
++            writer.raw(prefix);
++            writer.section(b"UDPR", |w| {
++                w.u8(version);
++                w.seq(entries, |w, (id, delay, at)| {
++                    w.u64(id);
++                    w.u64(delay);
++                    w.opt_u64(at);
++                });
++            });
++            writer.into_bytes()
++        };
++        for invalid in [
++            make(legacy, 2, vec![(1, UDP_RETRY_MIN_US, None)]),
++            make(legacy, 1, vec![]),
++            make(legacy, 1, vec![(1, UDP_RETRY_MIN_US, None); MAX_UDP_PENDING + 1]),
++            make(legacy, 1, vec![(1, UDP_RETRY_MIN_US, None); 2]),
++            make(legacy, 1, vec![(2, UDP_RETRY_MIN_US, None)]),
++            make(legacy, 1, vec![(1, 3_000_000, None)]),
++            make(&active, 1, vec![(1, UDP_RETRY_MIN_US, None)]),
++        ] {
++            assert!(restore(&invalid).is_err());
++        }
++    }
++}
+--- a/crates/vetro-net/tests/relay.rs
++++ b/crates/vetro-net/tests/relay.rs
+@@ -137,6 +137,86 @@
+     s.poll(t(61_003));
+     assert_eq!(outbox(&mut s), vec![Frame::UdpClose { id }]);
+     assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: b"after close".to_vec() }));
++}
++
++#[test]
++fn transient_udp_refusals_retry_the_same_guest_flow_without_replaying_packets() {
++    for reason in [Refusal::Unreachable, Refusal::Limit, Refusal::Down] {
++        let mut s = online();
++        let remote = SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), 50000);
++        s.receive(t(0), &Guest::udp(49000, remote, b"initial"));
++        let [Frame::UdpSend { id, .. }]: [Frame; 1] = outbox(&mut s).try_into().unwrap() else { panic!() };
++        give(&mut s, 1, Frame::UdpRefused { id, reason });
++        assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: b"late".to_vec() }));
++        // The first following send starts the cooldown. More guest traffic
++        // cannot move it or turn these refused packets into a retry queue.
++        for now in 2..1002 {
++            s.receive(t(now), &Guest::udp(49000, remote, b"discarded"));
++        }
++        assert!(outbox(&mut s).is_empty());
++        s.poll(t(1002));
++        assert!(outbox(&mut s).is_empty(), "no background probe");
++        s.receive(t(1002), &Guest::udp(49000, remote, b"fresh retry"));
++        assert_eq!(outbox(&mut s), vec![Frame::UdpSend { id, dst: remote, data: b"fresh retry".to_vec() }]);
++        give(&mut s, 1003, Frame::UdpRecv { id, data: b"recovered".to_vec() });
++        let [Out::Udp { src, payload, .. }]: [Out; 1] = drain(&mut s).try_into().unwrap() else { panic!() };
++        assert_eq!(src, remote);
++        assert_eq!(payload, b"recovered");
++        assert_eq!(s.udp_flows(), 1);
++    }
++}
++
++#[test]
++fn udp_retry_backoff_caps_and_success_resets_it_while_duplicates_do_not_delay_it() {
++    let mut s = online();
++    let remote = SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), 50000);
++    s.receive(t(0), &Guest::udp(49000, remote, b"initial"));
++    let [Frame::UdpSend { id, .. }]: [Frame; 1] = outbox(&mut s).try_into().unwrap() else { panic!() };
++    let mut now = 0;
++    for delay_ms in [1000, 2000, 4000, 8000, 16000, 30000, 30000] {
++        now += 1;
++        give(&mut s, now, Frame::UdpRefused { id, reason: Refusal::Unreachable });
++        now += 1;
++        s.receive(t(now), &Guest::udp(49000, remote, b"start cooldown"));
++        assert!(outbox(&mut s).is_empty());
++        assert!(!s.upstream_mut().input(Frame::UdpRefused { id, reason: Refusal::Down }));
++        s.receive(t(now + delay_ms - 1), &Guest::udp(49000, remote, b"too early"));
++        assert!(outbox(&mut s).is_empty());
++        now += delay_ms;
++        s.receive(t(now), &Guest::udp(49000, remote, b"retry"));
++        assert_eq!(outbox(&mut s), vec![Frame::UdpSend { id, dst: remote, data: b"retry".to_vec() }]);
++    }
++    assert!(now > 60_000, "continued traffic survives the old idle timeout with the same id");
++    give(&mut s, now + 1, Frame::UdpRecv { id, data: b"success".to_vec() });
++    drain(&mut s);
++    give(&mut s, now + 2, Frame::UdpRefused { id, reason: Refusal::Limit });
++    s.receive(t(now + 3), &Guest::udp(49000, remote, b"start reset cooldown"));
++    s.receive(t(now + 1002), &Guest::udp(49000, remote, b"too early"));
++    assert!(outbox(&mut s).is_empty());
++    s.receive(t(now + 1003), &Guest::udp(49000, remote, b"one second again"));
++    assert_eq!(outbox(&mut s), vec![Frame::UdpSend { id, dst: remote, data: b"one second again".to_vec() }]);
++}
++
++#[test]
++fn hard_udp_refusals_stay_refused_while_other_destinations_work() {
++    for reason in [Refusal::Port, Refusal::Address, Refusal::Platform, Refusal::Resolve] {
++        let mut s = online();
++        let remote = SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), 50000);
++        s.receive(t(0), &Guest::udp(49000, remote, b"initial"));
++        let [Frame::UdpSend { id, .. }]: [Frame; 1] = outbox(&mut s).try_into().unwrap() else { panic!() };
++        give(&mut s, 1, Frame::UdpRefused { id, reason });
++        for now in [2, 1002, 31_002, 61_002, 91_002] {
++            s.receive(t(now), &Guest::udp(49000, remote, b"still forbidden"));
++        }
++        assert!(outbox(&mut s).is_empty());
++        assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: b"forbidden reply".to_vec() }));
++        s.receive(t(91_003), &Guest::udp(49001, remote, b"separate guest flow"));
++        let [Frame::UdpSend { id: other, data, .. }]: [Frame; 1] = outbox(&mut s).try_into().unwrap() else {
++            panic!()
++        };
++        assert_ne!(other, id);
++        assert_eq!(data, b"separate guest flow");
++    }
+ }
+ 
+ #[test]

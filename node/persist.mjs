@@ -84,6 +84,25 @@ export async function opfsFile(dir, name) {
   return (await d.getFileHandle(name, { create: true })).createSyncAccessHandle();
 }
 
+function snapshotSaveError(stage, cause) {
+  if (cause?.snapshotStage) return cause;
+  const kind = cause?.name && cause.name !== 'Error' ? `${cause.name}: ` : '';
+  const error = new Error(`snapshot ${stage}: ${kind}${cause?.message ?? cause}`, { cause });
+  error.name = 'SnapshotSaveError';
+  error.snapshotStage = stage;
+  return error;
+}
+
+function snapshotSync(stage, operation) {
+  try { return operation(); }
+  catch (error) { throw snapshotSaveError(stage, error); }
+}
+
+async function snapshotAsync(stage, operation) {
+  try { return await operation(); }
+  catch (error) { throw snapshotSaveError(stage, error); }
+}
+
 /** Hex SHA-256 of bytes or of a string. */
 export async function sha256Hex(data) {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
@@ -226,8 +245,28 @@ export class SnapshotStore {
     await this.#dir.removeEntry(name).catch(() => {});
   }
 
+  /** A staged metadata file blocks reads until the two-file commit is resolved. */
+  async #pendingCommit(key, strict = false) {
+    const name = `${key}.new.json`;
+    let pending;
+    if (this.#mem) pending = this.#mem.has(name);
+    else {
+      try {
+        await this.#dir.getFileHandle(name);
+        pending = true;
+      } catch (error) {
+        if (error?.name === 'NotFoundError') return false;
+        if (strict) throw snapshotSaveError('check pending commit', error);
+        return true; // An inaccessible marker cannot establish a complete commit.
+      }
+    }
+    if (pending && strict) throw snapshotSaveError('incomplete commit', new Error(`${name} remains; recover the staged snapshot commit before loading it`));
+    return pending;
+  }
+
   /** { meta, bytes } for the key, or null (missing or incomplete). */
   async load(key) {
+    if (await this.#pendingCommit(key)) return null;
     const m = await this.#read(`${key}.json`);
     if (!m) return null;
     let meta;
@@ -241,8 +280,9 @@ export class SnapshotStore {
     return { meta, bytes };
   }
 
-  /** Stored metadata even when its snapshot file is incomplete or missing. */
+  /** Stored metadata, except during a pending commit (strict reads then throw). */
   async readMeta(key, { strict = false } = {}) {
+    if (await this.#pendingCommit(key, strict)) return null;
     const m = await this.#read(`${key}.json`, { strict });
     if (!m) return null;
     try {
@@ -260,6 +300,7 @@ export class SnapshotStore {
    * Only the metadata of a complete snapshot (the file length matches),
    * without reading its bytes: for large snapshots (Android, hundreds of MiB)
    * the bytes are read with `readInto` or `openReader` right where needed.
+   * readMeta also excludes pending commits, even if old and new sizes match.
    */
   async loadMeta(key) {
     const meta = await this.readMeta(key);
@@ -353,25 +394,19 @@ export class SnapshotStore {
   async saveStream(key, meta, produce) {
     let size;
     if (!this.#mem) {
-      // Into a new file, then in place of the old one: if the save fails
-      // (memory exhausted, page closed) the previous snapshot stays.
-      const fh = await this.#dir.getFileHandle(`${key}.new`, { create: true });
+      const fh = await snapshotAsync('create staged snapshot', () => this.#dir.getFileHandle(`${key}.new`, { create: true }));
       if (typeof fh.move === 'function') {
-        const h = await fh.createSyncAccessHandle();
+        const h = await snapshotAsync('open staged snapshot', () => fh.createSyncAccessHandle());
         try {
-          h.truncate(0);
-          size = produce((b, at) => {
+          snapshotSync('truncate staged snapshot', () => h.truncate(0));
+          size = snapshotSync('write staged snapshot', () => produce((b, at) => {
             if (h.write(b, { at }) !== b.length) throw new Error('snapshot: short write to OPFS');
-          });
-          h.flush();
+          }));
+          snapshotSync('flush staged snapshot', () => h.flush());
         } finally {
-          h.close();
+          snapshotSync('close staged snapshot', () => h.close());
         }
-        await this.#remove(`${key}.json`);
-        await this.#remove(`${key}.snap`);
-        await fh.move(`${key}.snap`);
-        await this.#write(`${key}.json`, new TextEncoder().encode(JSON.stringify({ ...meta, size })));
-        return size;
+        return this.#commitSnapshot(key, meta, size, fh);
       }
       await this.#remove(`${key}.new`);
     }
@@ -398,14 +433,37 @@ export class SnapshotStore {
     return size;
   }
 
+  /** Stage metadata before replacing either file; retain stages if commit fails. */
+  async #commitSnapshot(key, meta, size, snapshot) {
+    const bytes = snapshotSync('encode staged metadata', () => new TextEncoder().encode(JSON.stringify({ ...meta, size })));
+    const metadata = await snapshotAsync('create staged metadata', () => this.#dir.getFileHandle(`${key}.new.json`, { create: true }));
+    if (typeof metadata.move !== 'function') throw snapshotSaveError('stage metadata', new Error('atomic metadata replacement is unavailable'));
+    const file = await snapshotAsync('open staged metadata', () => metadata.createSyncAccessHandle());
+    try {
+      snapshotSync('write staged metadata', () => {
+        file.truncate(0);
+        if (file.write(bytes, { at: 0 }) !== bytes.length) throw new Error('short write to OPFS');
+      });
+      snapshotSync('flush staged metadata', () => file.flush());
+    } finally {
+      snapshotSync('close staged metadata', () => file.close());
+    }
+    // OPFS move overwrites existing files. Removing them first would lose the
+    // previous checkpoint if the binary rename failed. The two renames are
+    // separate: if the second fails, .new.json remains for explicit recovery.
+    await snapshotAsync('replace snapshot', () => snapshot.move(this.#dir, `${key}.snap`));
+    await snapshotAsync('replace metadata', () => metadata.move(this.#dir, `${key}.json`));
+    return size;
+  }
+
   /**
    * Where a snapshot assembled bit by bit is written (the deferred saves of
    * ADR 0046, in their own Worker): `{ file, finish(meta, size), abort() }`.
    * `file` (FileSystemSyncAccessHandle interface, positioned writes and
    * reads) is a new file; `finish` truncates it to `size` and puts it in place
    * of the snapshot `key` with its metadata (written last), `abort` drops it.
-   * As with `saveStream`, if the save does not finish the previous snapshot
-   * stays (where OPFS can move files).
+   * The previous pair stays until the binary replacement. A failed metadata
+   * replacement leaves staged metadata for explicit recovery.
    */
   async saveTarget(key) {
     if (this.#mem) {
@@ -422,30 +480,43 @@ export class SnapshotStore {
         abort: async () => {},
       };
     }
-    const fh = await this.#dir.getFileHandle(`${key}.new`, { create: true });
+    const fh = await snapshotAsync('create staged snapshot', () => this.#dir.getFileHandle(`${key}.new`, { create: true }));
     const movable = typeof fh.move === 'function';
     if (!movable) await this.#remove(`${key}.json`);
     const target = movable ? fh : await this.#dir.getFileHandle(`${key}.snap`, { create: true });
-    const file = await target.createSyncAccessHandle();
-    file.truncate(0);
+    const file = await snapshotAsync('open staged snapshot', () => target.createSyncAccessHandle());
     let open = true;
+    let complete = false;
     const close = () => {
-      if (open) file.close();
+      if (open) snapshotSync('close staged snapshot', () => file.close());
       open = false;
     };
+    try { snapshotSync('truncate staged snapshot', () => file.truncate(0)); }
+    catch (error) { close(); throw error; }
+    const output = {
+      getSize: () => snapshotSync('measure staged snapshot', () => file.getSize()),
+      read: (...args) => snapshotSync('read staged snapshot', () => file.read(...args)),
+      write: (bytes, options) => snapshotSync('write staged snapshot', () => {
+        const written = file.write(bytes, options);
+        if (written !== bytes.length) throw new Error('short write to OPFS');
+        return written;
+      }),
+      truncate: (size) => snapshotSync('truncate staged snapshot', () => file.truncate(size)),
+      flush: () => snapshotSync('flush staged snapshot', () => file.flush()),
+      close,
+    };
     return {
-      file,
+      file: output,
       finish: async (meta, size) => {
         try {
-          file.truncate(size);
-          file.flush();
+          output.truncate(size);
+          output.flush();
         } finally {
           close();
         }
+        complete = true;
         if (movable) {
-          await this.#remove(`${key}.json`);
-          await this.#remove(`${key}.snap`);
-          await fh.move(`${key}.snap`);
+          return this.#commitSnapshot(key, meta, size, fh);
         } else {
           await this.#remove(`${key}.new`);
         }
@@ -454,7 +525,7 @@ export class SnapshotStore {
       },
       abort: async () => {
         close();
-        await this.#remove(movable ? `${key}.new` : `${key}.snap`);
+        if (!complete) await this.#remove(movable ? `${key}.new` : `${key}.snap`);
       },
     };
   }

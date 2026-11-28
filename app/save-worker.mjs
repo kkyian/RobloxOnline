@@ -7,7 +7,7 @@
 // the machine's Worker), answered with `ready` or `error`.
 
 import { instantiate } from '../node/vetro.mjs';
-import { SnapshotStore } from '../node/persist.mjs';
+import { SnapshotStore } from '../node/persist.mjs?v=net2';
 import { SaveJob } from '../node/background-save.mjs';
 
 let job = null;
