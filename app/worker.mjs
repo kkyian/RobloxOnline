@@ -122,11 +122,12 @@ import { DEV, INOTIFY, INPUT, instantiate, Machine, setGlExecutor, TIMELINE_EFFE
 import { WebGlExecutor } from './gl.mjs';
 import { Recording } from '../node/recording.mjs';
 import { BlobSource, DiskFeeder, LayoutSource, MemoryCache, OpfsCache, prefetchBlocks, RangeSource } from '../node/disk.mjs';
-import { AdbClient } from '../node/adb.mjs';
+import { AdbClient } from '../node/adb.mjs?v=net4';
 import { apkInfo } from '../node/apk.mjs';
 import { ANDROID_DISK, ANDROID_HOME_NS, ANDROID_PARAMS, ANDROID_WAKE, ANDROID_GRAPHICS, BootProgress, GFXSTREAM_PARAMS, gridColors, HOME_DRAW_NS, HOME_MIN_COLORS, HOME_POLL_NS, HOME_QUERY, isHome, machineDevices } from '../node/android.mjs';
-import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net3';
+import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net4';
 import { BackgroundSave } from '../node/background-save.mjs';
+import { createAnalysisControl } from '../node/analysis-control.mjs?v=net4';
 import { down as relayDown, GatewayClient, online as relayOnline } from '../node/relay.mjs?v=udp1';
 import { androidSnapshotKey, checkCachedPrebuilt, downloadPrebuilt, findPrebuilt, PREBUILT_CHUNK, prebuiltBlocksUrl, prebuiltSnapUrl } from '../node/prebuilt.mjs?v=udp1';
 
@@ -217,6 +218,7 @@ let feeder = null;
 /** The JIT's host side (web/node/jit-engine.mjs): its compile times go into the stats. */
 let jitHost = null;
 let jitProfileOn = false;
+let analysisControl = null;
 let cfg = null;
 let running = false;
 const inbox = [];
@@ -440,7 +442,7 @@ function getSaver() {
     if (typeof Worker === 'undefined' || !wasmModule) return ok(null);
     let w;
     try {
-      w = new Worker(new URL('./save-worker.mjs?v=net3', import.meta.url), { type: 'module' });
+      w = new Worker(new URL('./save-worker.mjs?v=net4', import.meta.url), { type: 'module' });
     } catch (e) {
       status(`snapshots in the foreground: no saver Worker (${e.message ?? e})`);
       return ok(null);
@@ -752,7 +754,9 @@ async function start(c) {
   // machine while the cores are still in turns, and the cores' status line
   // (which tests/web/browser-smp.mjs waits for) is not replaced by the
   // network's.
-  if (c.net) m.capture(true);
+  analysisControl = createAnalysisControl({ enabled: c.analysisEnabled, network: c.net,
+    onCapture: (enabled) => m.capture(enabled), onPublish: publishAnalysis });
+  analysisControl.start();
   if (c.net) startGateway(c);
   await resumeCores();
   if (c.files) openFiles();
@@ -1089,7 +1093,8 @@ async function adbInstall(bytes, msg) {
 
 /**
  * Opens an installed package: its launcher activity (`launcher`, a full
- * class name, if known, else asked to the package manager) with `am start -W`.
+ * class name, if known, else asked to the package manager). Acknowledges the
+ * launch request without waiting for the app to finish drawing.
  */
 async function adbOpen(pkg, launcher, msg) {
   if (!/^[A-Za-z0-9_.]+$/.test(pkg ?? '')) throw new Error(`not a package name: ${pkg}`);
@@ -1101,8 +1106,8 @@ async function adbOpen(pkg, launcher, msg) {
   }
   if (!component) throw new Error(`${pkg} has no launcher activity`);
   m.timelineInput(TIMELINE_INPUT.OTHER, `open ${pkg}`);
-  post({ type: 'adb-progress', id: msg.id, text: `opening ${component}` });
-  const r = await adb.shell(`am start -W -n '${component}'`);
+  post({ type: 'adb-progress', id: msg.id, text: `requesting launch of ${component}` });
+  const r = await adb.shell(`am start -n '${component}'`);
   return { component, start: `${r.stdout}${r.stderr}`.trim() };
 }
 
@@ -1297,6 +1302,10 @@ function postRr(extra = {}) {
 
 /** Inspector list and timeline, if they changed (at most every 700 ms, or at once with `force`). */
 function postAnalysis(force = false) {
+  return analysisControl?.publish(force);
+}
+
+function publishAnalysis(force = false) {
   const now = performance.now();
   if (!force && now - lastAnalysisAt < 700) return;
   lastAnalysisAt = now;
@@ -1713,6 +1722,13 @@ onmessage = (e) => {
   if (msg.type === 'start') {
     if (running) return;
     start(msg.config).catch((err) => post({ type: 'error', text: err.stack ?? String(err) }));
+    return;
+  }
+  if (msg.type === 'analysis-control') {
+    if (typeof msg.enabled === 'boolean') {
+      if (cfg) cfg.analysisEnabled = msg.enabled;
+      analysisControl?.setEnabled(msg.enabled);
+    }
     return;
   }
   if (!m) return;

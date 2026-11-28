@@ -409,9 +409,10 @@ export class AdbClient {
     return this.#connected.p;
   }
 
-  /** Opens a stream to `service` (e.g. `shell:ls`): a Promise of the AdbStream. */
-  open(service) {
+  /** Opens a stream; install its receiver before OPEN can bring back data. */
+  open(service, { onData = null } = {}) {
     const s = new AdbStream(this, this.#nextId++, service);
+    s.onData = onData;
     this.streams.set(s.local, s);
     this.sendMessage(A_OPEN, s.local, 0, enc.encode(`${service}\0`));
     return s.opened;
@@ -432,12 +433,11 @@ export class AdbClient {
       const out = await s.readAll();
       return { stdout: dec.decode(out), stderr: '', exitCode: null };
     }
-    const s = await this.open(`shell,v2,raw:${cmd}`);
     const out = [];
     const err = [];
     let exitCode = null;
     let buf = new Uint8Array();
-    s.onData = (d) => {
+    const onData = (d) => {
       buf = concat(buf, d);
       while (buf.length >= 5) {
         const id = buf[0];
@@ -450,6 +450,7 @@ export class AdbClient {
         buf = buf.slice(5 + len);
       }
     };
+    const s = await this.open(`shell,v2,raw:${cmd}`, { onData });
     if (stdin) {
       const pkt = (id, data) => {
         const p = new Uint8Array(5 + data.length);

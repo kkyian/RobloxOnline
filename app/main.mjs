@@ -69,8 +69,9 @@ import { keyToBytes, Terminal } from './terminal.mjs';
 import { Canvas2DRenderer, WebGpuRenderer } from './display.mjs';
 import { FilePanel } from './files.mjs';
 import { AnalysisPanels } from './analysis.mjs';
+import { analysisEnabledForTools } from '../node/analysis-control.mjs?v=net4';
 import { ANDROID_MACHINE, ANDROID_VERSIONS, DEFAULT_GPU, DEFAULT_MANIFEST, PHASES } from '../node/android.mjs';
-import { CatalogPanel } from './catalog.mjs';
+import { CatalogPanel } from './catalog.mjs?v=net4';
 import { CATALOG_URL } from '../node/catalog.mjs';
 import { DEFAULT_GATEWAY } from '../node/relay.mjs';
 import { gatewayUrl } from '../node/gateway-url.mjs';
@@ -98,6 +99,11 @@ let startedAt = 0;
  * (`appliedMs`, from the Worker's stats). Times are page milliseconds.
  */
 const perf = (vetroState.perf = { frames: 0, pixels: 0, drawMs: 0, maxDrawMs: 0, taps: [], frameLog: [] });
+const tools = $('tools');
+tools.addEventListener('toggle', () => {
+  const enabled = analysisEnabledForTools({ android: form.elements.os.value === 'android', toolsOpen: tools.open });
+  worker?.postMessage({ type: 'analysis-control', enabled });
+});
 const PERF_LOG = 600;
 /** Absolute time (ms since the epoch, fractional), comparable between the page and the Worker. */
 const absNow = () => performance.timeOrigin + performance.now();
@@ -677,7 +683,7 @@ async function installApk(bytes, name = 'app.apk', { open = true } = {}) {
     const entry = { name, ...r, ms: performance.now() - t0 };
     androidState.installs.push(entry);
     $('apk-status').textContent = open
-      ? `${r.info.package} installed (${(r.installMs / 1000).toFixed(1)} s) and opened (${(r.openMs / 1000).toFixed(1)} s): ${r.component ?? 'no main activity'}`
+      ? `${r.info.package} installed (${(r.installMs / 1000).toFixed(1)} s); launch requested (${(r.openMs / 1000).toFixed(1)} s): ${r.component ?? 'no main activity'}`
       : `${r.info.package} installed (${(r.installMs / 1000).toFixed(1)} s)`;
     screen.focus();
     return entry;
@@ -910,6 +916,7 @@ async function start() {
     height: Number(el.height.value),
     pointer: el.pointer.value,
     net: el.net.checked,
+    analysisEnabled: analysisEnabledForTools({ android, toolsOpen: tools.open }),
     files: el.files.checked,
     jit: el.jit.checked,
     // ADR 0038 (experimental): JIT modules compiled in a nested Worker.
@@ -978,7 +985,7 @@ async function start() {
     // This build includes one pinned app; no external app catalog is loaded.
   }
   startedAt = performance.now();
-  worker = new Worker(new URL('./worker.mjs?v=net3', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./worker.mjs?v=net4', import.meta.url), { type: 'module' });
   worker.onmessage = (e) => {
     const msg = e.data;
     if (panels.onMessage(msg) && msg.type !== 'replay-started' && msg.type !== 'replay-ended') return;

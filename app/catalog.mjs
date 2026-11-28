@@ -127,13 +127,13 @@ export class CatalogPanel {
     const entry = this.entries.get(id);
     if (!entry) throw new Error(`no app ${id} in the catalog`);
     const card = this.#cards.get(id);
-    card.status.textContent = 'opening…';
+    card.status.textContent = 'requesting launch…';
     try {
       const r = await this.#deps.open(entry.package, this.#launchers.get(id) ?? null);
-      card.status.textContent = `opened (${r.component})`;
+      card.status.textContent = `launch requested (${r.component})`;
       return r;
     } catch (e) {
-      card.status.textContent = `not opened: ${e.message ?? e}`;
+      card.status.textContent = `launch request failed: ${e.message ?? e}`;
       throw e;
     }
   }

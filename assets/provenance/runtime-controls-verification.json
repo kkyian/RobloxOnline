@@ -1,0 +1,24 @@
+{
+  "format": 1,
+  "observedOn": "2026-11-29",
+  "webVersion": "net4",
+  "android": {
+    "analysisEnabledOnlyWithTools": true,
+    "capturePreservedWhenToolsCloses": true,
+    "appLaunchWaitsForDrawing": false,
+    "adbCoalescedReplyRegressionVerified": true
+  },
+  "compatibility": {
+    "linuxAnalysisDefaultPreserved": true,
+    "preparedSnapshotChanged": false,
+    "apkChanged": false
+  },
+  "tests": {
+    "analysisControlPassed": 6,
+    "adbShellPassed": 3,
+    "javascriptPassed": 75
+  },
+  "browserControlsVerified": false,
+  "gameJoinVerified": false,
+  "gameplayVerified": false
+}

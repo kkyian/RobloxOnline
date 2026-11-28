@@ -1,4 +1,4 @@
-import { guestLaunchUrl } from './node/gateway-url.mjs?v=net3';
+import { guestLaunchUrl } from './node/gateway-url.mjs?v=net4';
 const $ = (id) => document.getElementById(id);
 const frame = $('android-frame');
 let packageInfo = null;

@@ -20,9 +20,9 @@
     "optionalRetrySection": "UDPR v1",
     "legacyReadCompatibilityTested": true,
     "browserRestoreVerified": true,
-    "observedBrowserBuild": "net2",
-    "observedDownloadSeconds": 64,
-    "observedRestoreSeconds": 14.6
+    "observedBrowserBuild": "net3",
+    "observedDownloadSeconds": 67,
+    "observedRestoreSeconds": 14.7
   },
   "network": {
     "transientRefusalCodes": [
@@ -60,7 +60,7 @@
   },
   "tests": {
     "rustNetworkPassed": 66,
-    "javascriptPassed": 66,
+    "javascriptPassed": 75,
     "gatewayPassed": 57,
     "siteMetadataVerified": true
   },
