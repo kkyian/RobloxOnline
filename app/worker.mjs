@@ -1,5 +1,5 @@
 import { snapshotToBlob } from './snapshot-blob.mjs';
-import './install-assets.mjs';
+import './install-assets.mjs?v=net5';
 // The app's Worker: the vetro-wasm machine runs here, in quanta, off the
 // page's thread. It receives the configuration and the inputs (keyboard,
 // pointer, touch, console, power button) as messages, and sends the page
@@ -122,12 +122,13 @@ import { DEV, INOTIFY, INPUT, instantiate, Machine, setGlExecutor, TIMELINE_EFFE
 import { WebGlExecutor } from './gl.mjs';
 import { Recording } from '../node/recording.mjs';
 import { BlobSource, DiskFeeder, LayoutSource, MemoryCache, OpfsCache, prefetchBlocks, RangeSource } from '../node/disk.mjs';
-import { AdbClient } from '../node/adb.mjs?v=net4';
+import { AdbClient } from '../node/adb.mjs?v=net5';
 import { apkInfo } from '../node/apk.mjs';
 import { ANDROID_DISK, ANDROID_HOME_NS, ANDROID_PARAMS, ANDROID_WAKE, ANDROID_GRAPHICS, BootProgress, GFXSTREAM_PARAMS, gridColors, HOME_DRAW_NS, HOME_MIN_COLORS, HOME_POLL_NS, HOME_QUERY, isHome, machineDevices } from '../node/android.mjs';
-import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net4';
+import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net5';
 import { BackgroundSave } from '../node/background-save.mjs';
-import { createAnalysisControl } from '../node/analysis-control.mjs?v=net4';
+import { sessionStorageOptions, snapshotStorageKind, snapshotSavesAllowed } from '../node/session-storage.mjs?v=net5';
+import { createAnalysisControl } from '../node/analysis-control.mjs?v=net5';
 import { down as relayDown, GatewayClient, online as relayOnline } from '../node/relay.mjs?v=udp1';
 import { androidSnapshotKey, checkCachedPrebuilt, downloadPrebuilt, findPrebuilt, PREBUILT_CHUNK, prebuiltBlocksUrl, prebuiltSnapUrl } from '../node/prebuilt.mjs?v=udp1';
 
@@ -427,7 +428,7 @@ async function resumeCores() {
 
 /** Machine snapshot in OPFS, together with the overlays (saved first). */
 async function saveSnapshot(why) {
-  if (cfg.prepare) return;
+  if (!snapshotSavesAllowed(cfg)) return;
   await pauseCores();
   try {
     if (!(await saveSnapshotBackground(why))) await saveSnapshotNow(why);
@@ -442,7 +443,7 @@ function getSaver() {
     if (typeof Worker === 'undefined' || !wasmModule) return ok(null);
     let w;
     try {
-      w = new Worker(new URL('./save-worker.mjs?v=net4', import.meta.url), { type: 'module' });
+      w = new Worker(new URL('./save-worker.mjs?v=net5', import.meta.url), { type: 'module' });
     } catch (e) {
       status(`snapshots in the foreground: no saver Worker (${e.message ?? e})`);
       return ok(null);
@@ -585,6 +586,7 @@ function keepTail(bytes) {
 }
 
 async function start(c) {
+  Object.assign(c, sessionStorageOptions(c));
   cfg = c;
   const t0 = performance.now();
   startT0 = t0;
@@ -616,9 +618,10 @@ async function start(c) {
   await build(c, sources);
   let restored = null;
   let prebuilt = false;
-  if (c.snapshot && c.opfs) {
+  const snapshotStorage = snapshotStorageKind(c);
+  if (snapshotStorage) {
     try {
-      store = await SnapshotStore.opfs();
+      store = snapshotStorage === 'memory' ? SnapshotStore.memory() : await SnapshotStore.opfs();
       const t1 = performance.now();
       const common = {
         format: m.snapshotVersion,
@@ -715,6 +718,13 @@ async function start(c) {
       if (e.prebuilt) throw e;
       status(`snapshot cache not available (${e.message ?? e})`);
       store = null;
+    } finally {
+      if (c.temporary && store) {
+        // The restored machine owns its RAM/COW data; discard only the
+        // downloaded public factory image after the stream reader closes.
+        await store.remove(snapKey);
+        store = null;
+      }
     }
   }
   if (restored) {
@@ -872,7 +882,7 @@ async function fetchPrebuilt(times, knownInfo = null) {
     }
     info = found.info;
   }
-  const target = await store.downloadTarget(snapKey);
+  const target = await store.downloadTarget(snapKey, cfg.temporary ? { temporary: true, size: info.size } : undefined);
   const resumed = target.resume?.sha256 === info.sha256 ? target.resume.verified * PREBUILT_CHUNK : 0;
   post({ type: 'prebuilt', state: 'downloading', size: info.size, resumedFrom: resumed, key: snapKey });
   status(`downloading the home-screen snapshot (${(info.size / 2 ** 20).toFixed(0)} MiB${resumed ? `, resuming at ${(resumed / 2 ** 20).toFixed(0)} MiB` : ''})`);
@@ -896,7 +906,7 @@ async function fetchPrebuilt(times, knownInfo = null) {
   } catch (e) {
     target.close();
     post({ type: 'prebuilt', state: 'failed', error: String(e.message ?? e) });
-    throw Object.assign(new Error(`downloading the prebuilt snapshot failed (${e.message ?? e}): reload the page to resume the download, or choose a cold boot`), { prebuilt: true });
+    throw Object.assign(new Error(`downloading the prebuilt snapshot failed (${e.message ?? e}): ${cfg.temporary ? 'reload the page to download it again' : 'reload the page to resume the download'}, or choose a cold boot`), { prebuilt: true });
   }
 }
 
@@ -1595,15 +1605,15 @@ async function loop() {
     }
     // An automatic snapshot waits for a pause in the user's inputs and for the
     // guest at rest (autoSaveDue).
-    if (cfg.prepare) saveRequested = false;
-    const saveNow = !cfg.prepare && saveRequested && autoSaveDue({ why: saveWhy, sinceInputMs: now - lastUserInputAt, sinceRequestMs: now - saveRequestedAt, busy });
+    if (!snapshotSavesAllowed(cfg)) saveRequested = false;
+    const saveNow = snapshotSavesAllowed(cfg) && saveRequested && autoSaveDue({ why: saveWhy, sinceInputMs: now - lastUserInputAt, sinceRequestMs: now - saveRequestedAt, busy });
     // A deferred save in progress (ADR 0046): its next pieces once the inputs
     // pause, or when the guest has written too many of the pages it still has
     // to take. Another save waits for it.
     // One piece per slice while the guest runs (a few ms of copies), as many
     // as the saver takes while the guest waits.
     if (bgSave) bgSave.pump(stop === 'Idle' ? Infinity : now - lastUserInputAt >= SAVE_QUIET_MS || m.snapshotKept > KEPT_MAX ? 1 : 0);
-    if (store && !cfg.prepare && mode === 'live' && !bgSave && (saveNow || (!saveRequested && atRest && (!lastSnapshot || String(generations()) !== String(lastSnapshot.generations))))) {
+    if (store && snapshotSavesAllowed(cfg) && mode === 'live' && !bgSave && (saveNow || (!saveRequested && atRest && (!lastSnapshot || String(generations()) !== String(lastSnapshot.generations))))) {
       const why = saveNow ? saveWhy : lastSnapshot ? 'disks changed' : 'boot finished';
       saveRequested = false;
       saveWhy = 'requested';
@@ -1761,6 +1771,7 @@ onmessage = (e) => {
     return;
   }
   if (msg.type === 'save') {
+    if (cfg.temporary) { status('temporary session: Save state is unavailable; closing or reloading loses Android changes'); return; }
     if (cfg.prepare) { status('prepare mode: OPFS saves disabled; use the direct download panel'); return; }
     // Not a guest input: it is saved between two slices.
     if (store) {

@@ -12,6 +12,11 @@ Open the published page in current desktop Chrome or Edge and choose
 of free browser storage. The first launch downloads a large system image;
 later launches resume from the snapshot stored in OPFS.
 
+If browser storage keeps disappearing, add `temporary=1` to the page URL.
+This restores the prepared image in RAM without OPFS. Closing or reloading
+loses the Android session, and each new session downloads the image again.
+Save state is disabled in this mode.
+
 The prepared Android image has Roblox preinstalled as `com.roblox.client`, version
 `2.748.1527`. Its original APK signatures were checked with Android's
 `apksigner` against the certificate fingerprints published by Roblox at
@@ -56,6 +61,9 @@ which prevents HTTPS certificate checks from succeeding.
 
 Temporary UDP refusals now retry fresh guest traffic with a bounded delay
 after a gateway interruption. Destination-policy refusals remain blocked.
+
+Network capture and analysis run while Android's **Tools** panel is open.
+Closing it stops that background work and keeps the captured data available.
 
 `node scripts/check-network.mjs` checks DNS and certificate-verified HTTPS
 from the host through the running gateway; it does not test Android’s clock

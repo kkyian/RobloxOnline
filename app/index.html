@@ -14,8 +14,8 @@
        headers, at the cost of one reload on the first visit. -->
   <script>window.coi = { shouldRegister: () => { const q = new URLSearchParams(location.search); return q.get('threads') === '1' || (q.has('cpus') && q.get('cpus') !== '1'); }, quiet: true };</script>
   <script src="vendor/coi-serviceworker.js"></script>
-  <script type="module" src="main.mjs?v=net4"></script>
-  <script type="module" src="browser-app.mjs?v=net4"></script>
+  <script type="module" src="main.mjs?v=net5"></script>
+  <script type="module" src="browser-app.mjs?v=net5"></script>
   <script type="module" src="prepare-image.mjs"></script>
   <script type="module" src="auto-prepare.mjs"></script>
 </head>

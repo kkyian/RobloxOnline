@@ -1,6 +1,8 @@
 // The guest OS executes in the Vetro WebAssembly worker. This module only
 // coordinates the included app, persistence controls and the surrounding page.
 import { createHostClockSync } from '../node/host-clock.mjs';
+import { temporarySession, TEMPORARY_SESSION_NOTICE } from '../node/session-storage.mjs?v=net5';
+const temporary = temporarySession(new URLSearchParams(location.search));
 const PACKAGE = 'com.roblox.client';
 const status = document.createElement('p');
 status.className = 'included-app-status';
@@ -8,7 +10,7 @@ status.setAttribute('role', 'status');
 document.querySelector('header').after(status);
 const report = (text, more = {}) => {
   status.textContent = text;
-  window.parent.postMessage({ source: 'browser-android-runtime', text, ...more }, location.origin);
+  window.parent.postMessage({ source: 'browser-android-runtime', text, ...more, temporary, durableSave: !temporary }, location.origin);
 };
 let ready = false;
 const clock = createHostClockSync({ shell: (command) => window.vetroAndroid.shell(command) });
@@ -44,7 +46,10 @@ setInterval(() => {
 window.addEventListener('message', async (event) => {
   if (event.origin !== location.origin || event.source !== window.parent || event.data?.source !== 'browser-android-shell') return;
   if (!ready) return;
-  if (event.data.action === 'save') document.getElementById('save').click();
+  if (event.data.action === 'save') {
+    if (temporary) report(TEMPORARY_SESSION_NOTICE, { ready });
+    else document.getElementById('save').click();
+  }
   if (event.data.action === 'open-roblox' || event.data.action === 'retry-roblox') {
     try {
       await clock.sync();
@@ -99,8 +104,11 @@ async function prepareIncludedApp() {
   if (sum !== build.roblox.sha256) throw new Error('The bundled Roblox package failed its integrity check.');
   const result = await window.vetroAndroid.install(bytes, 'Roblox.apk', { open: false });
   if (result.info?.package !== PACKAGE) throw new Error('The installed package is not com.roblox.client.');
-  report('Roblox installed. Saving Android to this browser…', { ready: true, robloxInstalled: true });
-  document.getElementById('save').click();
+  if (temporary) report(`Roblox installed. ${TEMPORARY_SESSION_NOTICE}`, { ready: true, robloxInstalled: true });
+  else {
+    report('Roblox installed. Saving Android to this browser…', { ready: true, robloxInstalled: true });
+    document.getElementById('save').click();
+  }
   const verified = await window.vetroAndroid.shell(`pm path ${PACKAGE}`);
   if (!/package:/.test(verified.stdout ?? '')) throw new Error('Android did not confirm the Roblox installation.');
   installed = true;

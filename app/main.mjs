@@ -1,4 +1,4 @@
-import './install-assets.mjs';
+import './install-assets.mjs?v=net5';
 // The Vetro page: starts the machine in the Worker (worker.mjs), shows the
 // virtio-gpu scanout and the cursor, the serial console, and sends keyboard,
 // mouse/touch and the power button to the guest. No bundler and no
@@ -69,12 +69,13 @@ import { keyToBytes, Terminal } from './terminal.mjs';
 import { Canvas2DRenderer, WebGpuRenderer } from './display.mjs';
 import { FilePanel } from './files.mjs';
 import { AnalysisPanels } from './analysis.mjs';
-import { analysisEnabledForTools } from '../node/analysis-control.mjs?v=net4';
+import { analysisEnabledForTools } from '../node/analysis-control.mjs?v=net5';
 import { ANDROID_MACHINE, ANDROID_VERSIONS, DEFAULT_GPU, DEFAULT_MANIFEST, PHASES } from '../node/android.mjs';
-import { CatalogPanel } from './catalog.mjs?v=net4';
+import { CatalogPanel } from './catalog.mjs?v=net5';
 import { CATALOG_URL } from '../node/catalog.mjs';
 import { DEFAULT_GATEWAY } from '../node/relay.mjs';
 import { gatewayUrl } from '../node/gateway-url.mjs';
+import { sessionStorageOptions, temporarySession, TEMPORARY_SESSION_NOTICE } from '../node/session-storage.mjs?v=net5';
 import { browserIssues, launchPlan, probeBrowser } from './launch.mjs';
 import { DEFAULT_PROFILE, parseProfile, PREBUILT_PROFILES, profileAdbCommands, profileBootParams, profileUrl, STARTER_PROFILES } from '../node/profiles.mjs';
 
@@ -614,8 +615,10 @@ async function showPrebuiltHint() {
     return;
   }
   $('prebuilt-note').textContent = `First start: the home screen is downloaded as a ready-made snapshot of the machine (${mibText(h.size)}: ` +
-    `about ${etaText(h.size, 25e6)} at 25 MB/s, ${etaText(h.size, 6e6)} at 6 MB/s), kept in the browser's private storage (OPFS), ` +
-    'then it resumes in seconds; later starts download nothing again. The disk is read in pieces with HTTP Range as the system needs it.';
+    `about ${etaText(h.size, 25e6)} at 25 MB/s, ${etaText(h.size, 6e6)} at 6 MB/s), ` +
+    (temporarySession(q) ? 'loaded into memory for this temporary session. Every new session downloads it again. ' :
+      "kept in the browser's private storage (OPFS), then it resumes in seconds; later starts download nothing again. ") +
+    'The disk is read in pieces with HTTP Range as the system needs it.';
 }
 
 /** AOSP state for tests: phases, home screen, adb, installs. */
@@ -740,7 +743,7 @@ function onPrebuilt(msg) {
         bar.removeAttribute('value');
         text.textContent = `Downloading ${mibText(msg.size)}${msg.resumedFrom ? ` (resuming at ${mibText(msg.resumedFrom)})` : ''}…`;
         setStatus(text.textContent);
-        progress(`Downloading the phone (${mibText(msg.size)}, only this once)…`, null);
+        progress(`Downloading the phone (${mibText(msg.size)}${temporarySession(q) ? ', temporary session' : ', only this once'})…`, null);
         break;
       }
       bar.value = msg.loaded / msg.total;
@@ -940,6 +943,7 @@ async function start() {
     opfs: el.opfs.checked,
     snapshot: el.snapshot.checked,
     persist: el.persist.checked,
+    temporary: temporarySession(q),
     android: android ? { manifest: new URL(el.manifestUrl.value.trim() || DEFAULT_MANIFEST, location.href).href, prebuilt: !el.coldBoot.checked,
       graphics: el.fullGraphics.checked ? 'full' : 'light',
       // Where to look for prebuilt snapshots (`?prebuilt=URL`, a directory
@@ -951,6 +955,7 @@ async function start() {
     // uses another gateway (a local one: relay/src/node.mjs).
     gateway: q.get('net') === 'offline' ? null : q.get('gateway') ? gatewayUrl(q.get('gateway'), location.href) : DEFAULT_GATEWAY,
   };
+  Object.assign(config, sessionStorageOptions(config));
   if (android) {
     config.net = true;
     config.pointer = 'multitouch';
@@ -985,7 +990,7 @@ async function start() {
     // This build includes one pinned app; no external app catalog is loaded.
   }
   startedAt = performance.now();
-  worker = new Worker(new URL('./worker.mjs?v=net4', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./worker.mjs?v=net5', import.meta.url), { type: 'module' });
   worker.onmessage = (e) => {
     const msg = e.data;
     if (panels.onMessage(msg) && msg.type !== 'replay-started' && msg.type !== 'replay-ended') return;
@@ -1044,7 +1049,7 @@ async function start() {
           androidState.phases = msg.progress.map((p) => ({ ...p, wallMs: undefined }));
           androidState.booted = { restored: true };
           renderPhases();
-          $('boot-info').textContent = msg.prebuilt ? 'resumed from the ready-made snapshot at the home screen (downloaded once, now in OPFS)'
+          $('boot-info').textContent = config.temporary ? 'resumed from the ready-made snapshot in memory; this session is temporary' : msg.prebuilt ? 'resumed from the ready-made snapshot at the home screen (downloaded once, now in OPFS)'
             : 'resumed from the snapshot saved at the home screen';
           if (msg.prebuilt) $('prebuilt-text').textContent += ` Restored in ${(msg.times.restore / 1000).toFixed(1)} s.`;
         }
@@ -1130,7 +1135,10 @@ async function start() {
   worker.postMessage({ type: 'start', config });
 }
 
-$('save').addEventListener('click', () => send({ type: 'save' }));
+$('save').addEventListener('click', () => {
+  if (temporarySession(q)) return setStatus(TEMPORARY_SESSION_NOTICE);
+  send({ type: 'save' });
+});
 
 /** The OPFS folders of the saved data (snapshots, disk overlays, block cache, recordings). */
 const SAVED_DATA = ['vetro-snapshots', 'vetro-overlays', 'vetro-disks', 'vetro-recordings'];
@@ -1193,6 +1201,15 @@ form.addEventListener('submit', (e) => {
 
 // URL parameters and the launch plan (launch.mjs).
 const q = new URLSearchParams(location.search);
+vetroState.temporary = temporarySession(q);
+if (vetroState.temporary) {
+  const notice = document.createElement('p');
+  notice.className = 'included-app-status';
+  notice.textContent = TEMPORARY_SESSION_NOTICE;
+  document.querySelector('header').after(notice);
+  $('save').disabled = true;
+  $('save').title = TEMPORARY_SESSION_NOTICE;
+}
 const plan = launchPlan(q);
 document.body.dataset.mode = plan.advanced ? 'advanced' : 'simple';
 form.hidden = !plan.advanced;

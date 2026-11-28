@@ -56,5 +56,5 @@
       "runtime-patches/vetro-udp-recovery.patch"
     ]
   },
-  "webVersion": "net4"
+  "webVersion": "net5"
 }

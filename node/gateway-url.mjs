@@ -11,11 +11,12 @@ export function gatewayUrl(value, base) {
   return url.href.replace(/\/+$/, '');
 }
 
-/** Forward only the network options understood by the Android runtime. */
+/** Forward only the network and session options understood by the Android runtime. */
 export function guestLaunchUrl(href) {
   const page = new URL(href);
   const app = new URL('app/', page);
-  app.searchParams.set('v', 'net4');
+  app.searchParams.set('v', 'net5');
+  if (page.searchParams.get('temporary') === '1') app.searchParams.set('temporary', '1');
   if (page.searchParams.get('net') === 'offline') app.searchParams.set('net', 'offline');
   else if (page.searchParams.has('gateway')) {
     app.searchParams.set('gateway', gatewayUrl(page.searchParams.get('gateway'), page));

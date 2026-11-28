@@ -1,7 +1,7 @@
 {
   "format": 1,
   "observedOn": "2026-11-29",
-  "webVersion": "net4",
+  "webVersion": "net5",
   "android": {
     "analysisEnabledOnlyWithTools": true,
     "capturePreservedWhenToolsCloses": true,
@@ -16,9 +16,24 @@
   "tests": {
     "analysisControlPassed": 6,
     "adbShellPassed": 3,
-    "javascriptPassed": 75
+    "javascriptPassed": 89,
+    "assetFetchPassed": 7,
+    "temporarySessionPassed": 7
   },
   "browserControlsVerified": false,
   "gameJoinVerified": false,
-  "gameplayVerified": false
+  "gameplayVerified": false,
+  "temporarySession": {
+    "query": "temporary=1",
+    "snapshotStorage": "memory",
+    "opfsEnabled": false,
+    "manualSavesEnabled": false,
+    "automaticSavesEnabled": false,
+    "factoryBufferReleasedAfterRestore": true
+  },
+  "assetTransfer": {
+    "perObjectInactivityMs": 30000,
+    "slowTransferRegressionVerified": true,
+    "resumedVerifiedChunksPreserved": true
+  }
 }

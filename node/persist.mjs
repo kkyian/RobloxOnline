@@ -21,8 +21,8 @@ export class MemFile {
   #buf;
   #len;
 
-  constructor(bytes = new Uint8Array()) {
-    this.#buf = new Uint8Array(Math.max(bytes.length, 4096));
+  constructor(bytes = new Uint8Array(), capacity = 0) {
+    this.#buf = new Uint8Array(Math.max(bytes.length, capacity, 4096));
     this.#buf.set(bytes);
     this.#len = bytes.length;
   }
@@ -59,9 +59,9 @@ export class MemFile {
 
   close() {}
 
-  /** A copy of the content. */
-  bytes() {
-    return this.#buf.slice(0, this.#len);
+  /** A copy of the content, or an explicitly requested live view. */
+  bytes({ copy = true } = {}) {
+    return copy ? this.#buf.slice(0, this.#len) : this.#buf.subarray(0, this.#len);
   }
 }
 
@@ -549,7 +549,10 @@ export class SnapshotStore {
    * when it is complete. `resume` is the last state given to `saveResume`
    * (kept in `<key>.part.json`), for resuming an interrupted download.
    */
-  async downloadTarget(key) {
+  async downloadTarget(key, { temporary = false, size = 0 } = {}) {
+    if (temporary && (!this.#mem || !Number.isSafeInteger(size) || size <= 0 || size > 0x7fffffff)) {
+      throw new Error('temporary snapshot download needs an in-memory store and a size below 2 GiB');
+    }
     const partName = `${key}.part.json`;
     const raw = await this.#read(partName);
     let resume = null;
@@ -559,8 +562,10 @@ export class SnapshotStore {
     await this.#remove(`${key}.json`);
     let file;
     if (this.#mem) {
-      const f = new MemFile(this.#mem.get(`${key}.snap`) ?? new Uint8Array());
-      const save = () => this.#mem.set(`${key}.snap`, f.bytes());
+      // A temporary factory image has a known size. Reserve it once and keep
+      // views, avoiding a whole-image copy on every verified chunk flush.
+      const f = new MemFile(this.#mem.get(`${key}.snap`) ?? new Uint8Array(), temporary ? size : 0);
+      const save = () => this.#mem.set(`${key}.snap`, f.bytes({ copy: !temporary }));
       file = { getSize: () => f.getSize(), read: (d, o) => f.read(d, o), write: (b, o) => f.write(b, o), truncate: (n) => f.truncate(n), flush: save, close: save };
     } else {
       file = await opfsFile(this.#dir, `${key}.snap`);

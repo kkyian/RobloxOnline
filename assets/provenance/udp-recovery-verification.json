@@ -60,7 +60,7 @@
   },
   "tests": {
     "rustNetworkPassed": 66,
-    "javascriptPassed": 75,
+    "javascriptPassed": 89,
     "gatewayPassed": 57,
     "siteMetadataVerified": true
   },

@@ -1,4 +1,4 @@
-import { createChunkFetch } from './asset-fetch.mjs';
+import { createChunkFetch } from './asset-fetch.mjs?v=net5';
 // Only immutable OS/app files listed in the index are reconstructed. The
 // emulator, Android and Roblox all execute on the visitor's computer.
 const originalFetch = globalThis.fetch.bind(globalThis);
