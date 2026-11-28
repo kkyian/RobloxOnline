@@ -30,6 +30,13 @@ export const PREBUILT_CHUNK = 16 << 20;
 /** Format of the info file. */
 export const PREBUILT_FORMAT = 'vetro-prebuilt-snapshot';
 
+/** Storage failures cannot be repaired by downloading the same bytes again. */
+function snapshotStorageError(operation, cause) {
+  return Object.assign(new Error(`Snapshot storage failed while ${operation}: ${cause?.message ?? String(cause)}`, { cause }), {
+    name: 'SnapshotStorageError', storage: true, fatal: true,
+  });
+}
+
 /** URL of the info file of snapshot `key` next to the image's manifest. */
 export const prebuiltInfoUrl = (manifestUrl, key) => new URL(`snapshots/${key}.json`, manifestUrl).href;
 /** URL of the snapshot bytes. */
@@ -138,12 +145,20 @@ export async function downloadPrebuilt(info, url, file, { resume = null, saveRes
               await reader.cancel().catch(() => {});
               throw Object.assign(new Error(`chunk ${verified}: sha256 ${sum}, expected ${info.chunks[verified]}`), { chunk: true });
             }
-            if (file.write(chunk, { at: verified * PREBUILT_CHUNK }) !== want) throw Object.assign(new Error('short write'), { fatal: true });
+            let storageOperation = 'writing snapshot bytes';
+            try {
+              if (file.write(chunk, { at: verified * PREBUILT_CHUNK }) !== want) throw new Error('short write');
+              storageOperation = 'flushing snapshot bytes';
+              file.flush();
+              storageOperation = 'saving resume metadata';
+              await saveResume({ sha256: info.sha256, verified: verified + 1 });
+            } catch (cause) {
+              await reader.cancel().catch(() => {});
+              throw snapshotStorageError(storageOperation, cause);
+            }
             verified++;
             fill = 0;
             failures = 0;
-            file.flush();
-            await saveResume({ sha256: info.sha256, verified });
             if (verified === n) {
               if (at < value.length) throw Object.assign(new Error(`${url}: longer than ${info.size} bytes`), { fatal: true });
               await reader.cancel().catch(() => {});
