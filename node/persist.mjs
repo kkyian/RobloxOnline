@@ -204,12 +204,13 @@ export class SnapshotStore {
     }
   }
 
-  async #read(name) {
+  async #read(name, { strict = false } = {}) {
     if (this.#mem) return this.#mem.get(name)?.slice() ?? null;
     let fh;
     try {
       fh = await this.#dir.getFileHandle(name);
-    } catch {
+    } catch (error) {
+      if (strict && error?.name !== 'NotFoundError') throw error;
       return null;
     }
     const h = await fh.createSyncAccessHandle();
@@ -240,20 +241,29 @@ export class SnapshotStore {
     return { meta, bytes };
   }
 
+  /** Stored metadata even when its snapshot file is incomplete or missing. */
+  async readMeta(key, { strict = false } = {}) {
+    const m = await this.#read(`${key}.json`, { strict });
+    if (!m) return null;
+    try {
+      const meta = JSON.parse(new TextDecoder().decode(m));
+      if (meta && typeof meta === 'object' && !Array.isArray(meta)) return meta;
+      if (strict) throw new Error('snapshot metadata is not an object');
+      return null;
+    } catch (error) {
+      if (strict) throw error;
+      return null;
+    }
+  }
+
   /**
    * Only the metadata of a complete snapshot (the file length matches),
    * without reading its bytes: for large snapshots (Android, hundreds of MiB)
    * the bytes are read with `readInto` or `openReader` right where needed.
    */
   async loadMeta(key) {
-    const m = await this.#read(`${key}.json`);
-    if (!m) return null;
-    let meta;
-    try {
-      meta = JSON.parse(new TextDecoder().decode(m));
-    } catch {
-      return null;
-    }
+    const meta = await this.readMeta(key);
+    if (!meta) return null;
     if (this.#mem) return this.#mem.get(`${key}.snap`)?.length === meta.size ? meta : null;
     try {
       const h = await (await this.#dir.getFileHandle(`${key}.snap`)).createSyncAccessHandle();
@@ -262,6 +272,43 @@ export class SnapshotStore {
       return size === meta.size ? meta : null;
     } catch {
       return null;
+    }
+  }
+
+  /**
+   * Stamp a verified packaged cache without rewriting its snapshot bytes.
+   * A user save or another metadata revision wins over this optional stamp.
+   * Atomic writable-stream commit keeps the old JSON intact on failure.
+   */
+  async updateMeta(key, meta, { expected } = {}) {
+    if (expected?.prebuilt !== true || meta?.prebuilt !== true || meta.size !== expected.size) return false;
+    const same = (value) => JSON.stringify(value) === JSON.stringify(expected);
+    if (!same(await this.readMeta(key))) return false;
+    const bytes = new TextEncoder().encode(JSON.stringify(meta));
+    const name = `${key}.json`;
+    if (this.#mem) {
+      // No await between the second check and replacement in the memory store.
+      const current = this.#mem.get(name);
+      if (!current || !same(JSON.parse(new TextDecoder().decode(current)))) return false;
+      this.#mem.set(name, bytes);
+      return true;
+    }
+    const handle = await this.#dir.getFileHandle(name);
+    if (typeof handle.createWritable !== 'function') throw new Error('atomic snapshot metadata writes are unavailable');
+    const writer = await handle.createWritable({ mode: 'exclusive' });
+    try {
+      await writer.write(bytes);
+      // Recheck the stored JSON after staging: never replace a concurrent save.
+      const current = JSON.parse(await (await handle.getFile()).text());
+      if (!same(current)) {
+        await writer.abort();
+        return false;
+      }
+      await writer.close();
+      return true;
+    } catch (error) {
+      await writer.abort().catch(() => {});
+      throw error;
     }
   }
 

@@ -23,5 +23,24 @@
     "sha256": "d79f6d0ed62bf6c607b9559db0153563606a499338cd5147a54f7ffdae195dc0",
     "capturedInBrowser": true,
     "restoreVerified": true
+  },
+  "network": {
+    "transport": [
+      "TCP",
+      "DNS",
+      "UDP"
+    ],
+    "defaultGateway": null,
+    "gatewayRequired": true,
+    "localTestGateway": "http://127.0.0.1:8787",
+    "transportTestsVerified": true,
+    "browserConnectionVerified": false,
+    "gameJoinVerified": false
+  },
+  "core": {
+    "file": "wasm/vetro_wasm_udp.wasm",
+    "sha256": "d914bb97222688400c69b8efc1de69932e1b48cec9886ab717f11ac0d6d70883",
+    "size": 3367724,
+    "sourcePatch": "runtime-patches/vetro-udp.patch"
   }
 }

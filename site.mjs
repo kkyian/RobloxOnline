@@ -1,6 +1,8 @@
+import { guestLaunchUrl } from './node/gateway-url.mjs';
 const $ = (id) => document.getElementById(id);
 const frame = $('android-frame');
 let packageInfo = null;
+let launchUrl;
 
 const simd = Uint8Array.of(0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11);
 const tail = Uint8Array.of(0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,6,1,4,0,18,0,11);
@@ -12,6 +14,16 @@ if (supported) {
 } else {
   $('start').textContent = 'Browser unsupported';
   $('browser-message').textContent = 'Open this page in an up-to-date desktop Chrome or Edge.';
+}
+
+try {
+  launchUrl = guestLaunchUrl(location.href);
+  const gateway = launchUrl.searchParams.get('gateway');
+  $('network-description').textContent = gateway ? `Android will connect through ${new URL(gateway).host}. You can test game connections after the gateway connects.` : 'A network gateway is required for Android internet access.';
+  $('network-note').textContent = gateway ? 'Waiting for the network gateway…' : 'No network gateway is configured. Android runs locally and is offline.';
+} catch (error) {
+  $('start').disabled = true;
+  $('browser-message').textContent = error.message;
 }
 
 async function loadPackageInfo() { try {
@@ -27,7 +39,7 @@ loadPackageInfo();
 $('start').addEventListener('click', () => {
   $('start-panel').hidden = true;
   $('player').hidden = false;
-  frame.src = new URL('app/', location.href).href;
+  frame.src = launchUrl.href;
 });
 function send(action) {
   frame.contentWindow?.postMessage({ source: 'browser-android-shell', action }, location.origin);
@@ -46,4 +58,5 @@ window.addEventListener('message', (event) => {
   if (typeof data.text === 'string') $('device-status').textContent = data.text;
   if (data.ready) $('save-state').disabled = false;
   if (data.robloxInstalled) $('open-roblox').disabled = false;
+  if (typeof data.networkText === 'string') $('network-note').textContent = data.networkText;
 });

@@ -1,0 +1,22 @@
+{
+  "name": "robloxonline-gateway",
+  "private": true,
+  "description": "Local bounded TCP/DNS/UDP networking gateway for RobloxOnline browser Android",
+  "type": "module",
+  "license": "SEE LICENSE IN ../LICENSE.md",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node test/unit.mjs && node test/udp-unit.mjs && node test/node.mjs && node test/udp-node.mjs",
+    "start": "node start-local.mjs",
+    "start:local": "node start-local.mjs",
+    "start:server": "node src/node.mjs"
+  },
+  "dependencies": {
+    "ws": "8.22.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.146.0"
+  }
+}

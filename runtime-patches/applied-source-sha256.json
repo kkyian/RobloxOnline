@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "baseRepository": "https://github.com/1vcian/Vetro",
+  "baseCommit": "ce9f7a8f1c303ef9d4ab98e4678994559791b1d9",
+  "toolchain": "nightly-2026-09-15",
+  "patch": "vetro-udp.patch",
+  "patchSha256": "2baa7e16b5b28fc0a15339352205886dc169a69a72e2e048550b81ae0edd659b",
+  "files": [
+    {
+      "path": "crates/vetro-net/src/relay.rs",
+      "originalSha256": "7caebd552bf499e75e82b51ff3422965cda3eaffa647165cca8f1f0d8bc20b1b",
+      "appliedSha256": "0772af7c4e0dd08c23f33e8b944ac2bfcd3a6752b4e8bb1c6748edf5659d694b"
+    },
+    {
+      "path": "crates/vetro-net/src/uplink.rs",
+      "originalSha256": "89156800931145c5bf128d9283078dde9cd3d57b6f984e99f852ed78a6bc0a10",
+      "appliedSha256": "205f2e0fa463e5ac98d12329c5119e31e016c974c164ca30b6316e4c09e9cd8b"
+    },
+    {
+      "path": "crates/vetro-net/tests/relay.rs",
+      "originalSha256": "5ee712ac74e1a2b2bbe7ef4b32ccafa36639bb4ef99fcc8bd00f0c7a274e0d71",
+      "appliedSha256": "374eca351020c3236d1059b50f461b0c15c8b86752407830786e7b7fb6d39bb7"
+    }
+  ],
+  "verifiedPatchApplies": true,
+  "wasmSize": 3367724,
+  "wasmSha256": "d914bb97222688400c69b8efc1de69932e1b48cec9886ab717f11ac0d6d70883"
+}

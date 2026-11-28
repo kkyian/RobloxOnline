@@ -7,8 +7,10 @@ See [LICENSE.md](LICENSE.md) and [NOTICE](NOTICE). Vetro is available under
 PolyForm Noncommercial 1.0.0.
 
 The original source is available in that repository. Changes here concern
-the page shell, static asset transport, and preparing the included app.
-The CPU emulator is unchanged.
+the page shell, static asset transport, preparing the included app, and UDP
+networking in the Rust network stack and JavaScript gateway. The CPU
+emulation code is unchanged. The exact Rust patch and build instructions
+are in [runtime-patches](runtime-patches/README.md).
 
 Vetro's Android image is its AOSP 15 image
 `android-15.0.0_r36-BP1A.250505.005.D1-f08b79e`. Android components keep their

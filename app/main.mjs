@@ -73,6 +73,7 @@ import { ANDROID_MACHINE, ANDROID_VERSIONS, DEFAULT_GPU, DEFAULT_MANIFEST, PHASE
 import { CatalogPanel } from './catalog.mjs';
 import { CATALOG_URL } from '../node/catalog.mjs';
 import { DEFAULT_GATEWAY } from '../node/relay.mjs';
+import { gatewayUrl } from '../node/gateway-url.mjs';
 import { browserIssues, launchPlan, probeBrowser } from './launch.mjs';
 import { DEFAULT_PROFILE, parseProfile, PREBUILT_PROFILES, profileAdbCommands, profileBootParams, profileUrl, STARTER_PROFILES } from '../node/profiles.mjs';
 
@@ -898,7 +899,7 @@ async function start() {
     prepare: q.get('prepare') === '1',
     // ADR 0042: the threads build (shared memory) for parallel cores or when
     // asked for (`?threads=1`); it needs cross-origin isolation.
-    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm.wasm', location.href).href,
+    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm_udp.wasm', location.href).href,
     cpus,
     kernel,
     initrd: source('initrdUrl', 'initrdFile'),
@@ -941,7 +942,7 @@ async function start() {
     // Internet through the network gateway (ADR 0048): on by default with no
     // choice; `?net=offline` keeps the sinkhole (analysis), `?gateway=URL`
     // uses another gateway (a local one: relay/src/node.mjs).
-    gateway: q.get('net') === 'offline' ? null : q.get('gateway') ? new URL(q.get('gateway'), location.href).href : DEFAULT_GATEWAY,
+    gateway: q.get('net') === 'offline' ? null : q.get('gateway') ? gatewayUrl(q.get('gateway'), location.href) : DEFAULT_GATEWAY,
   };
   if (android) {
     config.net = true;
@@ -977,7 +978,7 @@ async function start() {
     // This build includes one pinned app; no external app catalog is loaded.
   }
   startedAt = performance.now();
-  worker = new Worker(new URL('./worker.mjs', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./worker.mjs?v=udp1', import.meta.url), { type: 'module' });
   worker.onmessage = (e) => {
     const msg = e.data;
     if (panels.onMessage(msg) && msg.type !== 'replay-started' && msg.type !== 'replay-ended') return;

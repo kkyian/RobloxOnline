@@ -14,8 +14,8 @@
        headers, at the cost of one reload on the first visit. -->
   <script>window.coi = { shouldRegister: () => { const q = new URLSearchParams(location.search); return q.get('threads') === '1' || (q.has('cpus') && q.get('cpus') !== '1'); }, quiet: true };</script>
   <script src="vendor/coi-serviceworker.js"></script>
-  <script type="module" src="main.mjs"></script>
-  <script type="module" src="browser-app.mjs"></script>
+  <script type="module" src="main.mjs?v=udp1"></script>
+  <script type="module" src="browser-app.mjs?v=udp1"></script>
   <script type="module" src="prepare-image.mjs"></script>
   <script type="module" src="auto-prepare.mjs"></script>
 </head>
@@ -320,7 +320,7 @@
     </details>
   </main>
   <footer class="app-foot">
-    <span>Vetro runs in your browser: what you do here is not sent anywhere.</span>
+    <span>Android runs in your browser. App traffic uses your selected network gateway.</span>
     <a href="../privacy.html" target="_blank" rel="noopener">Privacy</a>
     <a href="../README.md" target="_blank" rel="noopener">User guide</a>
     <a href="https://github.com/1vcian/Vetro" target="_blank" rel="noopener">Source</a>

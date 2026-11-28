@@ -19,12 +19,21 @@ assert.equal(provenance.sha256,build.roblox.sha256);
 const wasm = await readFile(join(root,'wasm/vetro_wasm.wasm'));
 assert(WebAssembly.validate(wasm), 'Invalid emulator WebAssembly');
 assert.equal(createHash('sha256').update(wasm).digest('hex'),'e670d3077af3e33efc51f80e781d718096feee2f56c59301826f775e3949f197');
+const networkWasm = await readFile(join(root,'wasm/vetro_wasm_udp.wasm'));
+assert(WebAssembly.validate(networkWasm), 'Invalid UDP-enabled emulator WebAssembly');
+assert.equal(createHash('sha256').update(networkWasm).digest('hex'),'d914bb97222688400c69b8efc1de69932e1b48cec9886ab717f11ac0d6d70883');
+const compatibility = await json('assets/provenance/wasm-network-compatibility.json');
+assert.equal(compatibility.wasmSha256,'d914bb97222688400c69b8efc1de69932e1b48cec9886ab717f11ac0d6d70883');
+assert.equal(compatibility.publishedCoreStateEqual,true);
+assert.equal(compatibility.networkResetAccepted,true);
 const index = await json('assets/asset-index.json');
 assert.equal(index.format,'pages-chunk-assets');
 assert.equal(index.version,1);
 assert.equal(index.files['roblox/Roblox.apk'].sha256,build.roblox.sha256);
 assert.equal(index.files['roblox/Roblox.apk'].size,build.roblox.size);
 const hint = await json('app/android-prebuilt.json');
+assert.equal(compatibility.snapshotSha256,hint.sha256);
+assert.equal(compatibility.snapshotKey,hint.key);
 const manifestPath = posix.normalize(posix.join('app',hint.manifest));
 const mapPath = posix.join(posix.dirname(manifestPath),'web/disk.json');
 const layout = await json(mapPath);
@@ -61,6 +70,7 @@ async function checkScripts(directory) {
 }
 await checkScripts('app');
 await checkScripts('node');
+await checkScripts('scripts');
 for(const path of ['site.mjs','scripts/serve.mjs']) {
   const result=spawnSync(process.execPath,['--check',join(root,path)],{encoding:'utf8'});
   assert.equal(result.status,0,`${path}: ${result.stderr}`);

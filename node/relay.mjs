@@ -28,7 +28,11 @@ export const DEFAULT_GATEWAY = null;
 
 export const VERSION = 1;
 export const WINDOW = 256 * 1024;
-const OP = { CONNECT: 0x01, CONNECT_NAME: 0x02, DATA: 0x03, SHUTDOWN: 0x04, CLOSE: 0x05, ACK: 0x06, DNS: 0x07, CONNECTED: 0x81, REFUSED: 0x82, CLOSE_IN: 0x85, ONLINE: 0xf0, DOWN: 0xf1 };
+const OP = { CONNECT: 0x01, CONNECT_NAME: 0x02, DATA: 0x03, SHUTDOWN: 0x04, CLOSE: 0x05, ACK: 0x06, DNS: 0x07, UDP_SEND: 0x08, UDP_CLOSE: 0x09, CONNECTED: 0x81, REFUSED: 0x82, CLOSE_IN: 0x85, UDP_RECV: 0x88, UDP_REFUSED: 0x89, ONLINE: 0xf0, DOWN: 0xf1 };
+export const UDP_MAX_DATA = 1472;
+const UDP_MAX_FLOWS = 32;
+const UDP_QUEUE_MAX = 64;
+const UDP_IDLE_MS = 120_000;
 const REFUSED_LIMIT = 4;
 const REFUSED_DOWN = 7;
 /** Renew the token this long before it expires. */
@@ -52,6 +56,7 @@ const idOf = (f) => new DataView(f.buffer, f.byteOffset, f.byteLength).getUint32
 export const online = (on) => frame(OP.ONLINE, 0, [on ? 1 : 0]);
 export const down = () => frame(OP.DOWN, 0);
 const refused = (id, reason) => frame(OP.REFUSED, id, [reason]);
+const udpRefused = (id, reason) => frame(OP.UDP_REFUSED, id, [reason]);
 const resetFrame = (id) => frame(OP.CLOSE_IN, id, [1]);
 
 export class GatewayClient {
@@ -62,6 +67,10 @@ export class GatewayClient {
   #onData;
   #lanes = [];
   #conns = new Map();
+  #udpFlows = new Map();
+  #udpLimit = UDP_MAX_FLOWS;
+  #udpInQueued = 0;
+  #udpOutQueued = 0;
   #toMachine = [];
   #session = null;
   #sessionPending = null;
@@ -71,7 +80,7 @@ export class GatewayClient {
   #maxLanes = 8;
   #laneConns = 5;
   #closed = false;
-  stats = { lanesOpened: 0, laneFailures: 0, connects: 0, refusedLocally: 0, framesOut: 0, framesIn: 0, bytesOut: 0, bytesIn: 0, lastError: null, lastBye: null };
+  stats = { lanesOpened: 0, laneFailures: 0, connects: 0, refusedLocally: 0, framesOut: 0, framesIn: 0, bytesOut: 0, bytesIn: 0, udpDatagramsOut: 0, udpDatagramsIn: 0, udpDropped: 0, udpRefused: 0, lastError: null, lastBye: null };
 
   #origin;
 
@@ -97,7 +106,8 @@ export class GatewayClient {
   status() {
     const open = this.#lanes.filter((l) => l.state === 'open').length;
     const state = open ? 'online' : this.#lanes.length ? 'connecting' : this.#now() < this.#retryAt ? 'unreachable' : 'idle';
-    return { state, url: this.#url, lanes: this.#lanes.length, open, conns: this.#conns.size, ...this.stats };
+    const udp = open ? this.#lanes.some((l) => l.state === 'open' && l.hello?.udp === true) : null;
+    return { state, url: this.#url, lanes: this.#lanes.length, open, conns: this.#conns.size, udp, udpFlows: this.#udpFlows.size, ...this.stats };
   }
 
   /** Frames from the machine (Machine.relayTake), in order. */
@@ -109,6 +119,7 @@ export class GatewayClient {
   take() {
     const out = this.#toMachine;
     this.#toMachine = [];
+    this.#udpInQueued = 0;
     return out;
   }
 
@@ -119,6 +130,9 @@ export class GatewayClient {
   reset() {
     for (const l of [...this.#lanes]) this.#closeLane(l, false);
     this.#conns.clear();
+    this.#udpFlows.clear();
+    this.#udpInQueued = 0;
+    this.#udpOutQueued = 0;
     this.#toMachine = [];
   }
 
@@ -133,10 +147,71 @@ export class GatewayClient {
     this.#onData();
   }
 
+  #pushUdp(f) {
+    if (this.#udpInQueued >= UDP_QUEUE_MAX) { this.stats.udpDropped++; return; }
+    this.#udpInQueued++;
+    this.#push(f);
+  }
+
+  #forgetUdp(id) {
+    const c = this.#udpFlows.get(id);
+    if (!c) return;
+    this.#udpFlows.delete(id);
+    c.lane.udp.delete(id);
+    c.lane.queue = c.lane.queue.filter((f) => {
+      if (f[0] !== OP.UDP_SEND || idOf(f) !== id) return true;
+      this.#udpOutQueued--;
+      return false;
+    });
+    if (!c.lane.conns.size && !c.lane.udp.size) c.lane.idleSince = this.#now();
+  }
+
+  #udpLaneWithRoom() {
+    const open = this.#lanes.find((l) => l.state === 'open' && l.hello?.udp === true);
+    if (open) return open;
+    const opening = this.#lanes.find((l) => l.state === 'opening');
+    if (opening) return opening;
+    // A legacy TCP-only server never receives unknown UDP opcodes.
+    if (this.#lanes.some((l) => l.state === 'open')) return null;
+    return this.#lanes.length < this.#maxLanes ? this.#openLane() : null;
+  }
+
   #route(f) {
     if (this.#closed || f.length < 5) return;
     const id = idOf(f);
     switch (f[0]) {
+      case OP.UDP_SEND: {
+        if (f.length < 12 || f.length > 11 + UDP_MAX_DATA || (f[9] === 0 && f[10] === 0)) {
+          this.stats.udpDropped++;
+          this.#pushUdp(udpRefused(id, 2));
+          return;
+        }
+        const remote = f.subarray(5, 11).join('.');
+        let c = this.#udpFlows.get(id);
+        if (c && c.remote !== remote) { this.stats.udpDropped++; this.#pushUdp(udpRefused(id, 3)); return; }
+        if (!c) {
+          const lane = this.#now() < this.#retryAt || this.#udpFlows.size >= this.#udpLimit ? null : this.#udpLaneWithRoom();
+          if (!lane) {
+            this.stats.udpDropped++;
+            this.#pushUdp(udpRefused(id, this.#now() < this.#retryAt ? REFUSED_DOWN : REFUSED_LIMIT));
+            return;
+          }
+          c = { lane, remote, touched: this.#now() };
+          this.#udpFlows.set(id, c);
+          lane.udp.add(id);
+          lane.idleSince = null;
+        }
+        c.touched = this.#now();
+        this.#send(c.lane, f);
+        return;
+      }
+      case OP.UDP_CLOSE: {
+        const c = this.#udpFlows.get(id);
+        if (!c || f.length !== 5) return;
+        this.#forgetUdp(id);
+        if (c.lane.state === 'open') this.#send(c.lane, f);
+        return;
+      }
       case OP.CONNECT:
       case OP.CONNECT_NAME: {
         this.stats.connects++;
@@ -177,7 +252,7 @@ export class GatewayClient {
     if (!c) return;
     this.#conns.delete(id);
     c.lane.conns.delete(id);
-    if (!c.lane.conns.size) c.lane.idleSince = this.#now();
+    if (!c.lane.conns.size && !c.lane.udp.size) c.lane.idleSince = this.#now();
   }
 
   #laneWithRoom() {
@@ -186,11 +261,22 @@ export class GatewayClient {
   }
 
   #send(lane, f) {
+    const udp = f[0] === OP.UDP_SEND || f[0] === OP.UDP_CLOSE;
+    if (udp && lane.state === 'open') {
+      if (lane.hello?.udp !== true) {
+        if (f[0] === OP.UDP_SEND) { this.#forgetUdp(idOf(f)); this.stats.udpDropped++; this.#pushUdp(udpRefused(idOf(f), 5)); }
+        return;
+      }
+      if (f[0] === OP.UDP_SEND && lane.ws.bufferedAmount > WINDOW) { this.stats.udpDropped++; return; }
+    }
     if (lane.state === 'open') {
       this.stats.framesOut++;
       this.stats.bytesOut += f.length;
-      lane.ws.send(f);
+      if (f[0] === OP.UDP_SEND) this.stats.udpDatagramsOut++;
+      try { lane.ws.send(f); } catch (error) { this.#laneFailed(lane, error); }
     } else if (lane.state === 'opening') {
+      if (udp && this.#udpOutQueued >= UDP_QUEUE_MAX) { this.stats.udpDropped++; return; }
+      if (udp) this.#udpOutQueued++;
       lane.queue.push(f);
     }
   }
@@ -220,7 +306,7 @@ export class GatewayClient {
     const used = new Set(this.#lanes.map((l) => l.k));
     let k = 0;
     while (used.has(k)) k++;
-    const lane = { k, state: 'opening', ws: null, conns: new Set(), queue: [], laneConns: null, idleSince: null, hello: null };
+    const lane = { k, state: 'opening', ws: null, conns: new Set(), udp: new Set(), queue: [], laneConns: null, idleSince: null, hello: null };
     this.#lanes.push(lane);
     this.#connectLane(lane).catch((e) => this.#laneFailed(lane, e));
     return lane;
@@ -259,9 +345,13 @@ export class GatewayClient {
         lane.hello = m;
         lane.laneConns = m.laneConns;
         lane.state = 'open';
+        if (Number.isInteger(m.udpFlows) && m.udpFlows > 0) this.#udpLimit = Math.min(UDP_MAX_FLOWS, m.udpFlows);
         this.stats.lanesOpened++;
         this.#backoff = BACKOFF_MIN_MS;
-        for (const f of lane.queue.splice(0)) this.#send(lane, f);
+        for (const f of lane.queue.splice(0)) {
+          if (f[0] === OP.UDP_SEND) this.#udpOutQueued--;
+          this.#send(lane, f);
+        }
       } else if (m.type === 'bye') {
         this.stats.lastBye = m.reason;
       }
@@ -272,6 +362,21 @@ export class GatewayClient {
     this.stats.framesIn++;
     this.stats.bytesIn += f.length;
     const id = idOf(f);
+    if (f[0] === OP.UDP_RECV || f[0] === OP.UDP_REFUSED) {
+      const c = this.#udpFlows.get(id);
+      if (!c || c.lane !== lane || lane.hello?.udp !== true) { this.stats.udpDropped++; return; }
+      if (f[0] === OP.UDP_RECV) {
+        if (f.length < 6 || f.length > 5 + UDP_MAX_DATA) { this.stats.udpDropped++; return; }
+        c.touched = this.#now();
+        this.stats.udpDatagramsIn++;
+      } else {
+        if (f.length !== 6 || f[5] < 1 || f[5] > 7) { this.stats.udpDropped++; return; }
+        this.stats.udpRefused++;
+        this.#forgetUdp(id);
+      }
+      this.#pushUdp(f);
+      return;
+    }
     if (f[0] === OP.CONNECTED) {
       const c = this.#conns.get(id);
       if (c) c.open = true;
@@ -311,14 +416,25 @@ export class GatewayClient {
     }
     // (Connections still queued on a lane that never opened are among them.)
     lane.conns.clear();
+    for (const id of lane.udp) {
+      this.#udpFlows.delete(id);
+      if (notify) this.#pushUdp(udpRefused(id, REFUSED_DOWN));
+    }
+    lane.udp.clear();
+    for (const f of lane.queue) if (f[0] === OP.UDP_SEND) this.#udpOutQueued--;
     lane.queue = [];
   }
 
   #tick() {
     const t = this.#now();
+    for (const [id, c] of this.#udpFlows) {
+      if (t - c.touched <= UDP_IDLE_MS) continue;
+      this.#forgetUdp(id);
+      if (c.lane.state === 'open') this.#send(c.lane, frame(OP.UDP_CLOSE, id));
+    }
     for (const l of [...this.#lanes]) {
       if (l.state !== 'open') continue;
-      if (l.k !== 0 && !l.conns.size && l.idleSince !== null && t - l.idleSince > LANE_IDLE_MS) {
+      if (l.k !== 0 && !l.conns.size && !l.udp.size && l.idleSince !== null && t - l.idleSince > LANE_IDLE_MS) {
         this.#closeLane(l, false);
         continue;
       }

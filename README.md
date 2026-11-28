@@ -23,18 +23,47 @@ APK SHA-256:
 6674ca356ed366c3b30f03112c859422e22cb436c850a48a04b6598f35fad786
 ```
 
-## Current limitations
+## Test with networking
 
-The Android guest has no direct internet connection in this static build.
-Browsers do not expose arbitrary TCP or UDP sockets to an emulated operating
-system. Guest networking would require a separate compatible network relay.
-This project does not include one.
+Android executes in the browser. A separate gateway forwards its network
+traffic because web pages cannot open arbitrary TCP or UDP sockets.
+
+On the computer running the test:
+
+```sh
+npm ci --prefix gateway --omit=dev
+node gateway/start-local.mjs
+```
+
+In another terminal, start the website:
+
+```sh
+node scripts/serve.mjs
+```
+
+Open <http://127.0.0.1:8080/?gateway=http://127.0.0.1:8787> and choose
+**Start Android**, then **Open Roblox**. The gateway listens only on this
+computer. It provides TCP, DNS and UDP; its default UDP destinations are
+Roblox-owned IPv4 networks and ports 49152–65535. Those defaults may not
+cover every game endpoint. See [gateway setup](gateway/README.md) for
+configuration and limits.
+
+`node scripts/check-network.mjs` checks DNS and certificate-verified HTTPS
+through the running gateway. The automated UDP tests use a real local echo
+server through the same WebSocket transport. A successful connection check
+does not establish that a Roblox game will accept the emulated device.
+
+For the public Pages frontend, set the `gateway` query parameter to an
+HTTPS gateway URL. GitHub Pages hosts the frontend;
+the gateway needs a network-capable server. `?net=offline` disables it.
+
+## Current limitations
 
 Roblox gameplay is not verified. The official client can reject emulators
 or devices that fail integrity checks. Preinstalling the app does not remove
 those checks. No client patches or bypasses are included.
 
-The site and `build-info.json` report installation and gameplay separately.
+The site and `build-info.json` report installation, networking and gameplay separately.
 The existence of a published page is not evidence of a playable game.
 
 ## Static hosting
@@ -71,6 +100,8 @@ into a personal account.
 ## Sources and licenses
 
 This project uses Vetro source commit
-`ce9f7a8f1c303ef9d4ab98e4678994559791b1d9`. The core emulator is unchanged.
+`ce9f7a8f1c303ef9d4ab98e4678994559791b1d9`, with the UDP networking patch
+in [runtime-patches](runtime-patches/README.md). The CPU emulation code is
+unchanged; the Rust network stack and browser gateway include UDP support.
 See [THIRD_PARTY.md](THIRD_PARTY.md), [NOTICE](NOTICE), and
 [LICENSE.md](LICENSE.md).

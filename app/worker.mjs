@@ -125,10 +125,10 @@ import { BlobSource, DiskFeeder, LayoutSource, MemoryCache, OpfsCache, prefetchB
 import { AdbClient } from '../node/adb.mjs';
 import { apkInfo } from '../node/apk.mjs';
 import { ANDROID_DISK, ANDROID_HOME_NS, ANDROID_PARAMS, ANDROID_WAKE, ANDROID_GRAPHICS, BootProgress, GFXSTREAM_PARAMS, gridColors, HOME_DRAW_NS, HOME_MIN_COLORS, HOME_POLL_NS, HOME_QUERY, isHome, machineDevices } from '../node/android.mjs';
-import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs';
+import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=udp1';
 import { BackgroundSave } from '../node/background-save.mjs';
-import { down as relayDown, GatewayClient, online as relayOnline } from '../node/relay.mjs';
-import { androidSnapshotKey, downloadPrebuilt, findPrebuilt, PREBUILT_CHUNK, prebuiltBlocksUrl, prebuiltSnapUrl } from '../node/prebuilt.mjs';
+import { down as relayDown, GatewayClient, online as relayOnline } from '../node/relay.mjs?v=udp1';
+import { androidSnapshotKey, checkCachedPrebuilt, downloadPrebuilt, findPrebuilt, PREBUILT_CHUNK, prebuiltBlocksUrl, prebuiltSnapUrl } from '../node/prebuilt.mjs?v=udp1';
 
 /**
  * The system JIT's defaults: entries with the interpreter before a block is
@@ -640,9 +640,46 @@ async function start(c) {
       const t2 = performance.now();
       let meta = await store.loadMeta(snapKey);
       times.read = performance.now() - t2;
-      if (!meta && android && c.android.prebuilt !== false) {
-        meta = await fetchPrebuilt(times);
-        if (meta) prebuilt = true;
+      if (!meta) {
+        let recorded;
+        try {
+          recorded = await store.readMeta(snapKey, { strict: true });
+        } catch (error) {
+          throw Object.assign(new Error(`saved snapshot metadata could not be read (${error.message}); it was left unchanged`), { prebuilt: true });
+        }
+        if (recorded && recorded.prebuilt !== true) {
+          throw Object.assign(new Error('the saved snapshot is incomplete; it was left unchanged instead of replacing it with a packaged image'), { prebuilt: true });
+        }
+      }
+      if (android && c.android.prebuilt !== false) {
+        if (meta?.prebuilt === true) {
+          const lookup = performance.now();
+          const base = cfg.android?.prebuiltBase ?? android.manifestUrl;
+          const found = await findPrebuilt(base, snapKey);
+          times.prebuiltLookup = performance.now() - lookup;
+          if (!found.info) {
+            throw Object.assign(new Error(`cached packaged snapshot could not be checked (${found.missing}); it was left unchanged`), { prebuilt: true });
+          }
+          const cached = await checkCachedPrebuilt(meta, found.info, {
+            openReader: () => store.openReader(snapKey),
+            writeMeta: (next, expected) => store.updateMeta(snapKey, next, { expected }),
+            onProgress: (p) => status(`checking the cached phone (${(p.loaded / 2 ** 20).toFixed(0)} of ${(p.total / 2 ** 20).toFixed(0)} MiB)`),
+          });
+          if (cached.changed || cached.unavailable) {
+            throw Object.assign(new Error(`${cached.reason}; reload the page after any other snapshot operation finishes`), { prebuilt: true });
+          }
+          if (cached.reuse) {
+            meta = cached.meta;
+            post({ type: 'prebuilt', state: 'cache-verified', size: meta.size, key: snapKey, verifiedChunks: cached.verifiedChunks, stampError: cached.stampError ?? null });
+          } else {
+            status(cached.reason);
+            meta = await fetchPrebuilt(times, found.info);
+            if (meta) prebuilt = true;
+          }
+        } else if (!meta) {
+          meta = await fetchPrebuilt(times);
+          if (meta) prebuilt = true;
+        }
       }
       const stale = meta && staleReason(meta, overlays);
       if (meta && stale) status(`snapshot not used: ${stale}`);
@@ -817,17 +854,20 @@ async function prepareAndroid(c, sources) {
  * vetro-wasm and image (cold boot). A download that fails stops the start:
  * reloading the page resumes it.
  */
-async function fetchPrebuilt(times) {
+async function fetchPrebuilt(times, knownInfo = null) {
   const t0 = performance.now();
   const base = cfg.android?.prebuiltBase ?? android.manifestUrl;
-  const found = await findPrebuilt(base, snapKey);
-  times.prebuiltLookup = performance.now() - t0;
-  if (!found.info) {
-    status(`cold boot: ${found.missing}`);
-    post({ type: 'prebuilt', state: 'missing', reason: found.missing });
-    return null;
+  let info = knownInfo;
+  if (!info) {
+    const found = await findPrebuilt(base, snapKey);
+    times.prebuiltLookup = performance.now() - t0;
+    if (!found.info) {
+      status(`cold boot: ${found.missing}`);
+      post({ type: 'prebuilt', state: 'missing', reason: found.missing });
+      return null;
+    }
+    info = found.info;
   }
-  const { info } = found;
   const target = await store.downloadTarget(snapKey);
   const resumed = target.resume?.sha256 === info.sha256 ? target.resume.verified * PREBUILT_CHUNK : 0;
   post({ type: 'prebuilt', state: 'downloading', size: info.size, resumedFrom: resumed, key: snapKey });
@@ -844,7 +884,7 @@ async function fetchPrebuilt(times) {
         post({ type: 'prebuilt', state: 'downloading', ...p, ms: now - t0 });
       },
     });
-    const meta = { ...info.meta };
+    const meta = { ...info.meta, prebuilt: true, prebuiltSha256: info.sha256.toLowerCase() };
     meta.size = await target.finish(meta);
     times.prebuilt = performance.now() - t0;
     post({ type: 'prebuilt', state: 'done', size: info.size, bytes: r.bytes, ms: times.prebuilt, resumedFrom: r.resumedFrom, retries: r.retries });

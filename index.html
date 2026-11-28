@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#101418">
   <title>RobloxOnline</title>
   <link rel="stylesheet" href="site.css">
-  <script type="module" src="site.mjs"></script>
+  <script type="module" src="site.mjs?v=udp1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -22,12 +22,12 @@
       <div class="requirements">
         <p>Use a current desktop Chrome or Edge with at least 8 GB of RAM. The first launch downloads the system into browser storage and can take several minutes.</p>
         <p id="package-description" role="status">Checking the included app…</p>
-        <p>Online games are unavailable because this build has no Android internet connection.</p>
+        <p id="network-description">A network gateway is required for Android internet access.</p>
       </div>
       <button id="start" class="primary" disabled>Checking browser…</button>
       <p id="browser-message" class="small" role="status"></p>
       <details class="limits"><summary>Current limitations</summary>
-        <p>This experimental emulator has limited performance. The Android guest has no direct internet connection in this static build. Roblox gameplay has not been verified.</p>
+        <p>This experimental emulator has limited performance. Android internet access uses a separate network gateway. Roblox gameplay has not been verified.</p>
       </details>
     </section>
     <section id="player" class="player" hidden aria-label="Android device">

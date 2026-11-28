@@ -10,6 +10,28 @@ const report = (text, more = {}) => {
   window.parent.postMessage({ source: 'browser-android-runtime', text, ...more }, location.origin);
 };
 let ready = false;
+let installed = false;
+let lastNetwork = '';
+function networkText() {
+  const gateway = window.vetroState?.stats?.gateway;
+  if (!gateway) {
+    const query = new URLSearchParams(location.search);
+    return query.has('gateway') && query.get('net') !== 'offline' ? 'Waiting for the network gateway…' : 'No network gateway is configured. Android is offline.';
+  }
+  if (gateway.state === 'online') {
+    if (gateway.udp === true) return gateway.udpRefused > 0 ? 'Gateway connected. Some UDP traffic was refused; check the gateway destination settings if a game cannot connect.' : 'Network gateway connected. TCP, DNS, and UDP are available for testing.';
+    return 'Network gateway connected for TCP and DNS. This gateway does not provide UDP.';
+  }
+  if (gateway.state === 'unreachable') return 'The network gateway is unreachable. Check that it is running.';
+  return 'Connecting to the network gateway…';
+}
+setInterval(() => {
+  if (!ready) return;
+  const text = networkText();
+  if (text === lastNetwork) return;
+  lastNetwork = text;
+  report(installed ? `Android ready. Roblox is installed. ${text}` : text, { ready, robloxInstalled: installed, networkText: text });
+}, 1000);
 window.addEventListener('message', async (event) => {
   if (event.origin !== location.origin || event.source !== window.parent || event.data?.source !== 'browser-android-shell') return;
   if (!ready) return;
@@ -45,7 +67,9 @@ async function prepareIncludedApp() {
   if (!response.ok) throw new Error(`Build information unavailable (${response.status})`);
   const build = await response.json();
   if (await hasRoblox()) {
-    report('Android ready. Roblox is installed; guest internet is unavailable.', { ready: true, robloxInstalled: true });
+    installed = true;
+    const text = networkText();
+    report(`Android ready. Roblox is installed. ${text}`, { ready: true, robloxInstalled: true, networkText: text });
     return;
   }
   if (!build.roblox?.included || !build.roblox.url || !build.roblox.sha256) {
@@ -64,7 +88,9 @@ async function prepareIncludedApp() {
   document.getElementById('save').click();
   const verified = await window.vetroAndroid.shell(`pm path ${PACKAGE}`);
   if (!/package:/.test(verified.stdout ?? '')) throw new Error('Android did not confirm the Roblox installation.');
-  report('Android ready. Roblox is installed; guest internet is unavailable.', { ready: true, robloxInstalled: true });
+  installed = true;
+  const text = networkText();
+  report(`Android ready. Roblox is installed. ${text}`, { ready: true, robloxInstalled: true, networkText: text });
 }
 window.browserAndroidSetup = prepareIncludedApp();
 window.browserAndroidSetup.catch((error) => report(`Android app setup failed: ${error.message}`, { ready }));

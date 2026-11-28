@@ -71,8 +71,59 @@ export function prebuiltProblem(info, key) {
   if (info.key !== key) return `key ${info.key}, wanted ${key}`;
   if (!Number.isSafeInteger(info.size) || info.size <= 0) return 'bad size';
   if (info.chunk !== PREBUILT_CHUNK || !Array.isArray(info.chunks) || info.chunks.length !== Math.ceil(info.size / PREBUILT_CHUNK)) return 'bad chunk list';
+  if (typeof info.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(info.sha256) || info.chunks.some((sum) => typeof sum !== 'string' || !/^[a-f0-9]{64}$/i.test(sum))) return 'bad SHA-256';
   if (!info.meta || typeof info.meta !== 'object') return 'no metadata';
   return null;
+}
+
+/**
+ * Decide whether a packaged cache is the current published image. Manual
+ * saves are preserved verbatim. Legacy packaged files are verified one
+ * PREBUILT_CHUNK at a time before an optional metadata-only provenance stamp.
+ */
+export async function checkCachedPrebuilt(meta, info, { openReader, writeMeta = async () => true, digest = sha256Hex, onProgress = () => {} } = {}) {
+  if (!meta) return { reuse: false, reason: 'no complete cached snapshot' };
+  if (meta.prebuilt !== true) return { reuse: true, meta, manual: true };
+  const problem = prebuiltProblem(info, info?.key);
+  if (problem) throw Object.assign(new Error(`published snapshot metadata: ${problem}`), { prebuilt: true });
+  if (meta.size !== info.size) return { reuse: false, reason: 'cached packaged snapshot size changed' };
+  const expected = info.sha256.toLowerCase();
+  const stamped = meta.prebuiltSha256 !== undefined;
+  if (stamped && (typeof meta.prebuiltSha256 !== 'string' || meta.prebuiltSha256.toLowerCase() !== expected)) {
+    return { reuse: false, reason: 'cached packaged snapshot digest changed' };
+  }
+  let reader;
+  let verifiedChunks = 0;
+  try {
+    reader = await openReader();
+    if (reader.size !== info.size) return { reuse: false, reason: 'cached packaged snapshot is incomplete' };
+    if (stamped) return { reuse: true, meta, verifiedChunks: 0 };
+    const buffer = new Uint8Array(PREBUILT_CHUNK);
+    for (let offset = 0; offset < info.size; offset += PREBUILT_CHUNK) {
+      const chunk = buffer.subarray(0, Math.min(PREBUILT_CHUNK, info.size - offset));
+      reader.readAt(chunk, offset);
+      if ((await digest(chunk)).toLowerCase() !== info.chunks[verifiedChunks].toLowerCase()) {
+        return { reuse: false, reason: `cached packaged snapshot failed chunk ${verifiedChunks} verification`, verifiedChunks };
+      }
+      verifiedChunks++;
+      onProgress({ loaded: offset + chunk.length, total: info.size, verified: verifiedChunks });
+    }
+    const stampedMeta = { ...meta, prebuiltSha256: expected };
+    try {
+      if (await writeMeta(stampedMeta, meta) === false) {
+        return { reuse: false, changed: true, reason: 'cached snapshot changed while its metadata was being verified' };
+      }
+      return { reuse: true, meta: stampedMeta, verifiedChunks };
+    } catch (error) {
+      // The bytes passed every hash check. An optional stamp must never turn
+      // that valid cache into a destructive refresh or unnecessary download.
+      return { reuse: true, meta, verifiedChunks, stampError: String(error?.message ?? error) };
+    }
+  } catch (error) {
+    return { reuse: false, unavailable: true, reason: `cached snapshot verification unavailable: ${error?.message ?? error}` };
+  } finally {
+    reader?.close();
+  }
 }
 
 /**

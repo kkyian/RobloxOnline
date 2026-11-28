@@ -1,0 +1,23 @@
+{
+  "baseSourceCommit": "ce9f7a8f1c303ef9d4ab98e4678994559791b1d9",
+  "wasmSize": 3367724,
+  "wasmSha256": "d914bb97222688400c69b8efc1de69932e1b48cec9886ab717f11ac0d6d70883",
+  "snapshotKey": "1779b7baf2263ed9b05d78ae538c0480",
+  "snapshotSize": 1370613432,
+  "snapshotSha256": "d79f6d0ed62bf6c607b9559db0153563606a499338cd5147a54f7ffdae195dc0",
+  "format": 4,
+  "config": "9a08be2d89bb31cd",
+  "restoredSteps": "162568632304",
+  "registersSha256": "468be6df7edef9c352ae909062c104b245a1d2b422f85357c3b9bdb59959b7cd",
+  "memorySampleSha256": "5e0fc096810ef7bad7206a5078b278b95c08820683dc5b6d4e224410b3f5f3cb",
+  "display": {
+    "width": 960,
+    "height": 600
+  },
+  "diskDirtyClusters": 160495,
+  "publishedCoreStateEqual": true,
+  "networkResetAccepted": true,
+  "oldRestoreMs": 3450.479625,
+  "newRestoreMs": 3331.6525420000003,
+  "validation": "Strict snapshotRestoreStream against the complete verified published preinstalled snapshot. Registers, clock, disk and relay state, display geometry, and RAM samples matched the published core."
+}

@@ -1,0 +1,19 @@
+{
+  "method": "scripts/check-network.mjs through the actual running local gateway",
+  "gateway": "http://127.0.0.1:8787",
+  "origin": "http://127.0.0.1:8080",
+  "dns": {
+    "hostname": "www.roblox.com",
+    "addresses": [
+      "128.116.97.3"
+    ]
+  },
+  "https": {
+    "hostname": "www.roblox.com",
+    "status": 200,
+    "certificateVerified": true
+  },
+  "udpTransportTestsPassed": true,
+  "browserConnectionVerified": false,
+  "gameJoinVerified": false
+}

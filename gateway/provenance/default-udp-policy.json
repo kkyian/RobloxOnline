@@ -1,0 +1,23 @@
+{
+  "verifiedOn": "2026-11-28",
+  "resource": "AS22697",
+  "holder": "ROBLOX-PRODUCTION - Roblox",
+  "sources": [
+    "https://stat.ripe.net/data/announced-prefixes/data.json?resource=AS22697",
+    "https://stat.ripe.net/data/as-overview/data.json?resource=AS22697"
+  ],
+  "defaultUdpAllowCidrs": [
+    "103.140.28.0/23",
+    "128.116.0.0/17",
+    "141.193.3.0/24",
+    "205.201.62.0/24"
+  ],
+  "defaultUdpAllowPorts": "49152-65535",
+  "portSource": "https://en.help.roblox.com/hc/en-us/articles/203312880-General-Connection-Problems",
+  "limitations": [
+    "The documented port range concerns Roblox client ports and does not guarantee all remote game-server ports.",
+    "ASN announcements identify network ownership, not every Roblox service or an individual game endpoint.",
+    "No private, reserved, multicast or broadcast address is permitted, even when an override allowlist includes it."
+  ],
+  "rawAnnouncementResponse": "ripe-AS22697-announced-prefixes.json"
+}

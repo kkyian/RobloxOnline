@@ -1,0 +1,685 @@
+diff --git a/crates/vetro-net/src/relay.rs b/crates/vetro-net/src/relay.rs
+index 0f562a43e6a984603b00f26f5de3a07331dde3e7..121d7cb404670192052a836070215974c7bdbb51 100644
+--- a/crates/vetro-net/src/relay.rs
++++ b/crates/vetro-net/src/relay.rs
+@@ -23,6 +23,8 @@
+ pub const MAX_DATA: usize = 16 * 1024;
+ /// Largest DNS query or answer carried by a `DNS` frame.
+ pub const MAX_DNS: usize = 4096;
++/// Largest unfragmented IPv4 UDP payload on the guest's 1500-byte MTU.
++pub const MAX_UDP: usize = 1472;
+ /// Longest host name of `CONNECT_NAME`.
+ pub const MAX_NAME: usize = 253;
+ /// Header bytes: op and id.
+@@ -104,11 +106,31 @@
+         msg: Vec<u8>,
+         answer: bool,
+     },
++    /// One datagram for the fixed remote endpoint of a guest UDP flow.
++    UdpSend {
++        id: u32,
++        dst: SocketAddrV4,
++        data: Vec<u8>,
++    },
++    /// The guest's UDP flow expired or closed.
++    UdpClose {
++        id: u32,
++    },
+     // ---- gateway → machine
+     Connected {
+         id: u32,
+     },
+     Refused {
++        id: u32,
++        reason: Refusal,
++    },
++    /// A datagram from the fixed remote endpoint of an issued UDP flow.
++    UdpRecv {
++        id: u32,
++        data: Vec<u8>,
++    },
++    /// The gateway refused a UDP flow. The guest can retry with a new flow.
++    UdpRefused {
+         id: u32,
+         reason: Refusal,
+     },
+@@ -128,6 +150,8 @@
+     pub const CLOSE: u8 = 0x05;
+     pub const ACK: u8 = 0x06;
+     pub const DNS: u8 = 0x07;
++    pub const UDP_SEND: u8 = 0x08;
++    pub const UDP_CLOSE: u8 = 0x09;
+     pub const CONNECTED: u8 = 0x81;
+     pub const REFUSED: u8 = 0x82;
+     pub const DATA_IN: u8 = 0x83;
+@@ -135,6 +159,8 @@
+     pub const CLOSE_IN: u8 = 0x85;
+     pub const ACK_IN: u8 = 0x86;
+     pub const DNS_ANSWER: u8 = 0x87;
++    pub const UDP_RECV: u8 = 0x88;
++    pub const UDP_REFUSED: u8 = 0x89;
+     pub const ONLINE: u8 = 0xf0;
+     pub const DOWN: u8 = 0xf1;
+ }
+@@ -173,8 +199,17 @@
+             Frame::Dns { id, msg, answer } => {
+                 (if *answer { op::DNS_ANSWER } else { op::DNS }, *id, msg.clone())
+             }
++            Frame::UdpSend { id, dst, data } => {
++                let mut p = dst.ip().octets().to_vec();
++                p.extend(dst.port().to_be_bytes());
++                p.extend(data);
++                (op::UDP_SEND, *id, p)
++            }
++            Frame::UdpClose { id } => (op::UDP_CLOSE, *id, Vec::new()),
+             Frame::Connected { id } => (op::CONNECTED, *id, Vec::new()),
+             Frame::Refused { id, reason } => (op::REFUSED, *id, vec![*reason as u8]),
++            Frame::UdpRecv { id, data } => (op::UDP_RECV, *id, data.clone()),
++            Frame::UdpRefused { id, reason } => (op::UDP_REFUSED, *id, vec![*reason as u8]),
+             Frame::Online(on) => (op::ONLINE, 0, vec![*on as u8]),
+             Frame::Down => (op::DOWN, 0, Vec::new()),
+         };
+@@ -235,6 +270,31 @@
+                 }
+                 Frame::Dns { id, msg: p.to_vec(), answer: o == op::DNS_ANSWER }
+             }
++            op::UDP_SEND => {
++                if p.len() <= 6 || p.len() > 6 + MAX_UDP {
++                    return None;
++                }
++                let port = u16::from_be_bytes([p[4], p[5]]);
++                if port == 0 {
++                    return None;
++                }
++                Frame::UdpSend {
++                    id,
++                    dst: SocketAddrV4::new(Ipv4Addr::new(p[0], p[1], p[2], p[3]), port),
++                    data: p[6..].to_vec(),
++                }
++            }
++            op::UDP_CLOSE => empty(Frame::UdpClose { id })?,
++            op::UDP_RECV => {
++                if p.is_empty() || p.len() > MAX_UDP {
++                    return None;
++                }
++                Frame::UdpRecv { id, data: p.to_vec() }
++            }
++            op::UDP_REFUSED => {
++                let [c] = p else { return None };
++                Frame::UdpRefused { id, reason: Refusal::from_code(*c)? }
++            }
+             op::CONNECTED => empty(Frame::Connected { id })?,
+             op::REFUSED => {
+                 let [c] = p else { return None };
+@@ -257,6 +317,10 @@
+             | Frame::Close { id, .. }
+             | Frame::Ack { id, .. }
+             | Frame::Dns { id, .. }
++            | Frame::UdpSend { id, .. }
++            | Frame::UdpClose { id }
++            | Frame::UdpRecv { id, .. }
++            | Frame::UdpRefused { id, .. }
+             | Frame::Connected { id }
+             | Frame::Refused { id, .. } => *id,
+             Frame::Online(_) | Frame::Down => 0,
+@@ -296,6 +360,17 @@
+             (Side::Gateway, Frame::Close { id: 7, reset: true }),
+             (Side::Gateway, Frame::Ack { id: 7, n: WINDOW }),
+             (Side::Gateway, Frame::Refused { id: 9, reason: Refusal::Platform }),
++            (
++                Side::Machine,
++                Frame::UdpSend {
++                    id: 10,
++                    dst: SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), 50000),
++                    data: vec![0x55; MAX_UDP],
++                },
++            ),
++            (Side::Machine, Frame::UdpClose { id: 10 }),
++            (Side::Gateway, Frame::UdpRecv { id: 10, data: b"datagram".to_vec() }),
++            (Side::Gateway, Frame::UdpRefused { id: 11, reason: Refusal::Address }),
+             (Side::Gateway, Frame::Online(true)),
+             (Side::Gateway, Frame::Down),
+         ];
+@@ -318,4 +393,29 @@
+         big.resize(HEADER + MAX_DATA + 1, 0);
+         assert_eq!(Frame::decode(&big), None);
+     }
+-}
++
++    #[test]
++    fn udp_wire_layout_and_bounds() {
++        let dst = SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), 50000);
++        let f = Frame::UdpSend { id: 0x01020304, dst, data: vec![0xaa, 0xbb] };
++        assert_eq!(
++            f.encode_from(Side::Machine),
++            vec![0x08, 1, 2, 3, 4, 128, 116, 1, 2, 0xc3, 0x50, 0xaa, 0xbb]
++        );
++        let mut empty = vec![op::UDP_SEND, 0, 0, 0, 1, 128, 116, 1, 2, 0xc3, 0x50];
++        assert_eq!(Frame::decode(&empty), None);
++        empty.resize(HEADER + 6 + MAX_UDP + 1, 0x55);
++        assert_eq!(Frame::decode(&empty), None);
++        let zero_port = Frame::UdpSend { id: 1, dst: SocketAddrV4::new(*dst.ip(), 0), data: vec![1] };
++        assert_eq!(Frame::decode(&zero_port.encode_from(Side::Machine)), None);
++        for payload in [vec![], vec![0; MAX_UDP + 1]] {
++            assert_eq!(
++                Frame::decode(&Frame::UdpRecv { id: 1, data: payload }.encode_from(Side::Gateway)),
++                None
++            );
++        }
++        assert_eq!(Frame::decode(&[op::UDP_CLOSE, 0, 0, 0, 1, 0]), None);
++        assert_eq!(Frame::decode(&[op::UDP_REFUSED, 0, 0, 0, 1, 0]), None);
++        assert_eq!(Frame::decode(&[op::UDP_REFUSED, 0, 0, 0, 1, 8]), None);
++    }
++}
+diff --git a/crates/vetro-net/src/uplink.rs b/crates/vetro-net/src/uplink.rs
+index 97ab2befc55b5a942cd00b6cf4ef1b0a8f346f2a..d376d405e708bef6054457647eea4e03bfb67348 100644
+--- a/crates/vetro-net/src/uplink.rs
++++ b/crates/vetro-net/src/uplink.rs
+@@ -16,21 +16,30 @@
+ //! The mode decides only for new connections and UDP flows: those opened
+ //! offline stay with the sinkhole until they end. Online, DNS queries go to
+ //! the gateway (except AAAA, answered here with no records: the guest has no
+-//! IPv6), other UDP is dropped, ICMP to the outside is not answered, and a
++//! IPv6), bounded datagram flows carry other UDP, ICMP to the outside is not answered, and a
+ //! connection to one of the sinkhole's fake addresses (left in the guest's
+ //! DNS cache by an offline snapshot) goes out by name.
+ 
+ use std::collections::{BTreeMap, VecDeque};
+-use std::net::Ipv4Addr;
++use std::net::{Ipv4Addr, SocketAddrV4};
+ 
+ use vetro_snapshot::{Reader, Result, Snapshot, Writer};
+ 
+-use crate::relay::{Frame, MAX_DATA, Refusal, WINDOW};
++use crate::relay::{Frame, MAX_DATA, MAX_DNS, MAX_UDP, Refusal, WINDOW};
+ use crate::upstream::{TcpRead, TcpStatus, Upstream};
+ use crate::{ConnId, Flow, Sinkhole, VirtualTime, dns};
+ 
+ /// Acknowledge the gateway's bytes at least every this many consumed.
+ const ACK_EVERY: u32 = 32 * 1024;
++/// Bound both active generic UDP targets and pending datagrams. DNS shares
++/// the incoming queue; an unresponsive guest cannot accumulate replies.
++const MAX_UDP_PENDING: usize = 256;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct UdpTarget {
++    dst: SocketAddrV4,
++    refused: bool,
++}
+ 
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+ struct Conn {
+@@ -55,7 +64,7 @@
+     pub refused: u64,
+     /// DNS queries sent to the gateway.
+     pub dns_queries: u64,
+-    /// UDP datagrams dropped online (not DNS).
++    /// UDP datagrams dropped online (invalid, over a bound, or refused).
+     pub udp_dropped: u64,
+     /// Gateway frames that did not apply (unknown id, protocol violation).
+     pub ignored: u64,
+@@ -70,11 +79,16 @@
+     tcp: BTreeMap<ConnId, Conn>,
+     /// UDP flows: true if they belong to the gateway.
+     udp: BTreeMap<ConnId, bool>,
++    /// Generic (non-DNS) destinations for which a datagram was issued.
++    /// Keeping these separate prevents gateway replies entering DNS flows.
++    udp_targets: BTreeMap<ConnId, UdpTarget>,
+     /// Answers for gateway flows (DNS from the gateway, local AAAA).
+     udp_in: VecDeque<(ConnId, Vec<u8>)>,
+     stats: UplinkStats,
+     /// Frames for the gateway, not yet taken by the host. Not in snapshots.
+     outbox: Vec<Frame>,
++    /// UDP frames queued since the host last drained the outbox.
++    udp_outbox: usize,
+ }
+ 
+ impl Uplink {
+@@ -85,9 +99,11 @@
+             online: false,
+             tcp: BTreeMap::new(),
+             udp: BTreeMap::new(),
++            udp_targets: BTreeMap::new(),
+             udp_in: VecDeque::new(),
+             stats: UplinkStats::default(),
+             outbox: Vec::new(),
++            udp_outbox: 0,
+         }
+     }
+ 
+@@ -115,6 +131,7 @@
+     /// The frames for the gateway produced since the last call, in order.
+     /// Taking them does not change what the guest sees.
+     pub fn take_outbox(&mut self) -> Vec<Frame> {
++        self.udp_outbox = 0;
+         std::mem::take(&mut self.outbox)
+     }
+ 
+@@ -149,6 +166,10 @@
+                         Some(Err(_)) => {}
+                     }
+                 }
++                // The old gateway can no longer authenticate a datagram's
++                // source. A subsequent send establishes the flow anew.
++                self.udp_in.retain(|(id, _)| !self.udp_targets.contains_key(id));
++                self.udp_targets.clear();
+             }
+             Frame::Connected { id } => match self.conn(id) {
+                 Some(c) if c.status.is_none() => c.status = Some(Ok(())),
+@@ -202,12 +223,45 @@
+                 c.credit = credit as u32;
+             }
+             Frame::Dns { id, msg, answer: true } => {
+-                if self.udp.get(&u64::from(id)) != Some(&true) {
++                let id = u64::from(id);
++                if self.udp.get(&id) != Some(&true)
++                    || self.udp_targets.contains_key(&id)
++                    || msg.len() < 12
++                    || msg.len() > MAX_DNS
++                    || self.udp_in.len() >= MAX_UDP_PENDING
++                {
+                     return false;
+                 }
+-                self.udp_in.push_back((u64::from(id), msg));
+-            }
+-            Frame::Dns { answer: false, .. } | Frame::Connect { .. } | Frame::ConnectName { .. } => {
++                self.udp_in.push_back((id, msg));
++            }
++            Frame::UdpRecv { id, data } => {
++                let id = u64::from(id);
++                if self.udp.get(&id) != Some(&true)
++                    || self.udp_targets.get(&id).is_none_or(|target| target.refused)
++                    || data.is_empty()
++                    || data.len() > MAX_UDP
++                {
++                    return false;
++                }
++                if self.udp_in.len() >= MAX_UDP_PENDING {
++                    self.stats.udp_dropped += 1;
++                    return false;
++                }
++                self.udp_in.push_back((id, data));
++            }
++            Frame::UdpRefused { id, .. } => {
++                let Some(target) = self.udp_targets.get_mut(&u64::from(id)) else { return false };
++                if target.refused {
++                    return false;
++                }
++                target.refused = true;
++                self.stats.udp_dropped += 1;
++            }
++            Frame::Dns { answer: false, .. }
++            | Frame::Connect { .. }
++            | Frame::ConnectName { .. }
++            | Frame::UdpSend { .. }
++            | Frame::UdpClose { .. } => {
+                 return false;
+             }
+         }
+@@ -220,6 +274,15 @@
+ 
+     fn send(&mut self, f: Frame) {
+         self.outbox.push(f);
++    }
++
++    fn send_udp(&mut self, frame: Frame) -> bool {
++        if self.udp_outbox >= MAX_UDP_PENDING {
++            return false;
++        }
++        self.udp_outbox += 1;
++        self.send(frame);
++        true
+     }
+ }
+ 
+@@ -330,15 +393,49 @@
+         if !relay {
+             return self.sinkhole.udp_send(now, id, flow, data);
+         }
+-        let query = (flow.remote.port() == 53).then(|| dns::parse_query(data)).flatten();
++        let dns = flow.remote.port() == 53;
++        let query = dns.then(|| dns::parse_query(data)).flatten();
+         match query {
+             Some(q) if q.qtype == dns::TYPE_AAAA => {
+-                self.udp_in.push_back((id, dns::build_response(&q, dns::RCODE_NOERROR, &[], 300)));
++                if self.udp_in.len() < MAX_UDP_PENDING {
++                    self.udp_in.push_back((id, dns::build_response(&q, dns::RCODE_NOERROR, &[], 300)));
++                } else {
++                    self.stats.udp_dropped += 1;
++                }
+             }
+             Some(_) if id <= u64::from(u32::MAX) => {
+                 self.stats.dns_queries += 1;
+                 self.send(Frame::Dns { id: wire_id(id), msg: data.to_vec(), answer: false });
+             }
++            None if !dns && id <= u64::from(u32::MAX) => {
++                let ip = flow.remote.ip().octets();
++                // These addresses represent names in an offline DNS cache,
++                // not real destinations. TCP can send them by name; generic
++                // UDP has no name-bearing frame and must not leak them.
++                let fake = ip[0] == 198 && (ip[1] & 0xfe) == 18;
++                if data.is_empty()
++                    || data.len() > MAX_UDP
++                    || flow.remote.port() == 0
++                    || fake
++                    || self.udp_outbox >= MAX_UDP_PENDING
++                {
++                    self.stats.udp_dropped += 1;
++                    return;
++                }
++                if let Some(target) = self.udp_targets.get(&id) {
++                    if target.dst != flow.remote || target.refused {
++                        self.stats.udp_dropped += 1;
++                        return;
++                    }
++                } else {
++                    if self.udp_targets.len() >= MAX_UDP_PENDING {
++                        self.stats.udp_dropped += 1;
++                        return;
++                    }
++                    self.udp_targets.insert(id, UdpTarget { dst: flow.remote, refused: false });
++                }
++                self.send_udp(Frame::UdpSend { id: wire_id(id), dst: flow.remote, data: data.to_vec() });
++            }
+             _ => self.stats.udp_dropped += 1,
+         }
+     }
+@@ -350,6 +447,12 @@
+     fn udp_close(&mut self, now: VirtualTime, id: ConnId) {
+         if self.udp.remove(&id) == Some(false) {
+             self.sinkhole.udp_close(now, id);
++        }
++        if self.udp_targets.remove(&id).is_some() {
++            self.udp_in.retain(|(flow, _)| *flow != id);
++            // A saturated lane can drop this best-effort close; the gateway
++            // also expires idle datagram sockets under its own fixed limits.
++            self.send_udp(Frame::UdpClose { id: wire_id(id) });
+         }
+     }
+ 
+@@ -396,6 +499,19 @@
+                 w.u64(v);
+             }
+         });
++        // Leave every byte of legacy GWAY unchanged. The extension is absent
++        // for machines with no generic UDP flows, including old prebuilts.
++        if !self.udp_targets.is_empty() {
++            w.section(b"UDPG", |w| {
++                w.u8(1);
++                w.seq(&self.udp_targets, |w, (id, target)| {
++                    w.u64(*id);
++                    w.raw(&target.dst.ip().octets());
++                    w.u16(target.dst.port());
++                    w.bool(target.refused);
++                });
++            });
++        }
+     }
+ 
+     fn restore(&mut self, r: &mut Reader<'_>) -> Result<()> {
+@@ -404,9 +520,11 @@
+         self.online = fresh.online;
+         self.tcp = fresh.tcp;
+         self.udp = fresh.udp;
++        self.udp_targets = fresh.udp_targets;
+         self.udp_in = fresh.udp_in;
+         self.stats = fresh.stats;
+         self.outbox.clear();
++        self.udp_outbox = 0;
+         if r.peek_tag() != Some(*b"GWAY") {
+             return Ok(());
+         }
+@@ -432,6 +550,100 @@
+             udp_dropped: g.u64()?,
+             ignored: g.u64()?,
+         };
+-        g.finish()
+-    }
+-}
++        g.finish()?;
++        if r.peek_tag() == Some(*b"UDPG") {
++            let mut u = r.section(b"UDPG")?;
++            if u.u8()? != 1 {
++                return Err(vetro_snapshot::Error::invalid("UDP gateway version"));
++            }
++            let targets = u.seq(15, |r| {
++                let id = r.u64()?;
++                let ip = Ipv4Addr::new(r.u8()?, r.u8()?, r.u8()?, r.u8()?);
++                let dst = SocketAddrV4::new(ip, r.u16()?);
++                Ok((id, UdpTarget { dst, refused: r.bool()? }))
++            })?;
++            if targets.len() > MAX_UDP_PENDING {
++                return Err(vetro_snapshot::Error::invalid("UDP gateway bounds"));
++            }
++            for (id, target) in targets {
++                let ip = target.dst.ip().octets();
++                if id > u64::from(u32::MAX)
++                    || self.udp.get(&id) != Some(&true)
++                    || target.dst.port() == 0
++                    || target.dst.port() == 53
++                    || (ip[0] == 198 && (ip[1] & 0xfe) == 18)
++                    || self.udp_targets.insert(id, target).is_some()
++                {
++                    return Err(vetro_snapshot::Error::invalid("UDP gateway target"));
++                }
++            }
++            u.finish()?;
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn flow(port: u16) -> Flow {
++        Flow {
++            guest: SocketAddrV4::new(Ipv4Addr::new(10, 0, 2, 15), 49000),
++            remote: SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), port),
++        }
++    }
++
++    fn online() -> Uplink {
++        let mut u = Uplink::new(Sinkhole::new(crate::SinkholeConfig::default()));
++        u.input(Frame::Online(true));
++        u
++    }
++
++    #[test]
++    fn generic_targets_and_queued_udp_frames_are_bounded() {
++        let mut u = online();
++        for id in 1..=MAX_UDP_PENDING as u64 + 50 {
++            u.udp_send(VirtualTime(0), id, flow(50000), b"first");
++        }
++        assert_eq!(u.udp_targets.len(), MAX_UDP_PENDING);
++        assert_eq!(u.outbox_len(), MAX_UDP_PENDING);
++        u.take_outbox();
++        // The output quota resets, but draining does not erase active targets.
++        u.udp_send(VirtualTime(1), 999, flow(50000), b"over target limit");
++        assert_eq!(u.outbox_len(), 0);
++        u.udp_close(VirtualTime(2), 1);
++        u.take_outbox();
++        u.udp_send(VirtualTime(3), 999, flow(50000), b"one place freed");
++        assert_eq!(u.outbox_len(), 1);
++        assert_eq!(u.udp_targets.len(), MAX_UDP_PENDING);
++    }
++
++    #[test]
++    fn issued_udp_target_cannot_be_rebound_or_receive_wrong_direction_frames() {
++        let mut u = online();
++        u.udp_send(VirtualTime(0), 1, flow(50000), b"first");
++        u.take_outbox();
++        u.udp_send(VirtualTime(1), 1, flow(50001), b"changed remote");
++        assert!(u.take_outbox().is_empty());
++        assert_eq!(u.udp_targets[&1].dst, flow(50000).remote);
++        assert!(!u.input(Frame::UdpSend { id: 1, dst: flow(50000).remote, data: vec![1] }));
++        assert!(!u.input(Frame::UdpClose { id: 1 }));
++        assert!(!u.input(Frame::UdpRefused { id: 2, reason: Refusal::Limit }));
++        assert!(u.input(Frame::UdpRecv { id: 1, data: b"known remote".to_vec() }));
++    }
++
++    #[test]
++    fn malformed_udp_snapshot_extension_is_rejected() {
++        let mut u = online();
++        u.udp_send(VirtualTime(0), 1, flow(50000), b"first");
++        let mut writer = Writer::new();
++        u.save(&mut writer);
++        let mut bytes = writer.into_bytes();
++        let at = bytes.windows(4).position(|v| v == b"UDPG").unwrap();
++        // Sections encode a four-byte tag and u64 byte length, then version.
++        bytes[at + 12] = 2;
++        let mut restored = online();
++        assert!(restored.restore(&mut Reader::new(&bytes)).is_err());
++    }
++}
+diff --git a/crates/vetro-net/tests/relay.rs b/crates/vetro-net/tests/relay.rs
+index d0542309d2dbf144740f427cdabd0b820837ac99..9748db5a5227644498ee75fda12ce0c589b295d1 100644
+--- a/crates/vetro-net/tests/relay.rs
++++ b/crates/vetro-net/tests/relay.rs
+@@ -9,7 +9,7 @@
+ 
+ use common::*;
+ use vetro_net::dns::{self, RCODE_NOERROR, TYPE_A, TYPE_AAAA};
+-use vetro_net::relay::{MAX_DATA, WINDOW};
++use vetro_net::relay::{MAX_DATA, MAX_UDP, WINDOW};
+ use vetro_net::{CloseReason, EventKind, Frame, Refusal, Side, Sinkhole, SinkholeConfig, Stack, Uplink};
+ use vetro_snapshot::{Reader, Snapshot, Writer};
+ 
+@@ -92,12 +92,83 @@
+             .iter()
+             .any(|e| matches!(&e.kind, EventKind::DnsAnswer { addrs, .. } if *addrs == vec![real]))
+     );
+-    // Other UDP is dropped online; ICMP to the outside is not answered.
++    // Other UDP is carried separately from DNS; replies cannot cross types.
+     s.receive(t(3), &Guest::udp(5000, SocketAddrV4::new(real, 443), b"quic"));
+-    assert!(drain(&mut s).is_empty() && outbox(&mut s).is_empty());
+-    assert_eq!(s.upstream().stats().udp_dropped, 1);
++    let generic = match outbox(&mut s).as_slice() {
++        [Frame::UdpSend { id, dst, data }] if *dst == SocketAddrV4::new(real, 443) && data == b"quic" => *id,
++        other => panic!("{other:?}"),
++    };
++    assert!(drain(&mut s).is_empty());
++    assert!(!s.upstream_mut().input(Frame::Dns { id: generic, msg: vec![0; 12], answer: true }));
++    assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: b"not DNS".to_vec() }));
++    assert_eq!(s.upstream().stats().udp_dropped, 0);
+     // A DNS answer for a flow that is not the gateway's does not apply.
+     assert!(!s.upstream_mut().input(Frame::Dns { id: 99, msg: vec![0; 12], answer: true }));
++}
++
++#[test]
++fn generic_udp_round_trip_refusal_close_and_bounds() {
++    let mut s = online();
++    let remote = SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), 50000);
++    let request = b"game datagram";
++    s.receive(t(0), &Guest::udp(49000, remote, request));
++    let id = match outbox(&mut s).as_slice() {
++        [Frame::UdpSend { id, dst, data }] if *dst == remote && data == request => *id,
++        other => panic!("{other:?}"),
++    };
++    assert!(!s.upstream_mut().input(Frame::UdpRecv { id: id + 1, data: b"unsolicited".to_vec() }));
++    give(&mut s, 1, Frame::UdpRecv { id, data: b"reply one".to_vec() });
++    give(&mut s, 2, Frame::UdpRecv { id, data: b"reply two".to_vec() });
++    let packets = drain(&mut s);
++    assert_eq!(packets.len(), 2);
++    for (packet, payload) in packets.into_iter().zip([b"reply one", b"reply two"]) {
++        let Out::Udp { src, dst, payload: bytes, .. } = packet else { panic!() };
++        assert_eq!(src, remote);
++        assert_eq!(dst.port(), 49000);
++        assert_eq!(bytes, payload);
++    }
++    assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: vec![0; MAX_UDP + 1] }));
++    assert!(s.upstream_mut().input(Frame::UdpRefused { id, reason: Refusal::Address }));
++    assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: b"after refusal".to_vec() }));
++    s.receive(t(3), &Guest::udp(49000, remote, b"refused flow stays refused"));
++    assert!(outbox(&mut s).is_empty());
++    assert_eq!(s.upstream().stats().udp_dropped, 2);
++    // Guest flow expiration explicitly releases the gateway socket.
++    s.poll(t(61_003));
++    assert_eq!(outbox(&mut s), vec![Frame::UdpClose { id }]);
++    assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: b"after close".to_vec() }));
++}
++
++#[test]
++fn generic_udp_does_not_leak_fake_dns_addresses_or_unbounded_queues() {
++    let mut s = online();
++    let fake = SocketAddrV4::new(Ipv4Addr::new(198, 18, 0, 7), 50000);
++    s.receive(t(0), &Guest::udp(49000, fake, b"fake"));
++    assert!(outbox(&mut s).is_empty());
++    assert_eq!(s.upstream().stats().udp_dropped, 1);
++
++    let remote = SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), 50000);
++    s.receive(t(1), &Guest::udp(49001, remote, b"real"));
++    let id = match outbox(&mut s).as_slice() {
++        [Frame::UdpSend { id, .. }] => *id,
++        other => panic!("{other:?}"),
++    };
++    for _ in 0..256 {
++        assert!(s.upstream_mut().input(Frame::UdpRecv { id, data: vec![0; MAX_UDP] }));
++    }
++    assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: vec![0; MAX_UDP] }));
++    s.poll(t(2));
++    assert_eq!(drain(&mut s).len(), 256);
++
++    for now in 3..303 {
++        s.receive(t(now), &Guest::udp(49001, remote, b"outbound burst"));
++    }
++    assert_eq!(outbox(&mut s).len(), 256);
++    // Draining gives a new fixed quota rather than permanently wedging UDP.
++    s.receive(t(304), &Guest::udp(49001, remote, b"after drain"));
++    assert_eq!(outbox(&mut s).len(), 1);
++    assert!(s.upstream_mut().input(Frame::Down));
++    assert!(!s.upstream_mut().input(Frame::UdpRecv { id, data: b"old gateway".to_vec() }));
+ }
+ 
+ /// The fake gateway end of one connection: echoes the guest's bytes back,
+@@ -336,6 +407,49 @@
+     copy.restore(&mut r).unwrap();
+     r.finish().unwrap();
+     assert!(!copy.online() && copy.gateway_connections() == 0);
++}
++
++#[test]
++fn udp_snapshot_extension_restores_and_legacy_gateway_snapshot_still_loads() {
++    use vetro_net::Upstream;
++
++    let mut s = online();
++    let remote = SocketAddrV4::new(Ipv4Addr::new(128, 116, 1, 2), 50000);
++    s.receive(t(0), &Guest::udp(49000, remote, b"request"));
++    let id = match outbox(&mut s).as_slice() {
++        [Frame::UdpSend { id, .. }] => *id,
++        other => panic!("{other:?}"),
++    };
++    assert!(s.upstream_mut().input(Frame::UdpRecv { id, data: b"pending".to_vec() }));
++    let bytes = save(s.upstream());
++    let extension = bytes.windows(4).position(|tag| tag == b"UDPG").expect("UDP extension");
++    let mut copy = Uplink::new(Sinkhole::new(SinkholeConfig::default()));
++    let mut r = Reader::new(&bytes);
++    copy.restore(&mut r).unwrap();
++    r.finish().unwrap();
++    assert_eq!(save(&copy), bytes);
++    assert_eq!(copy.udp_recv(t(1)), Some((u64::from(id), b"pending".to_vec())));
++    assert!(copy.input(Frame::UdpRecv { id, data: b"after restore".to_vec() }));
++    assert_eq!(copy.udp_recv(t(2)), Some((u64::from(id), b"after restore".to_vec())));
++
++    // A legacy GWAY section has the same bytes and no UDPG. It cannot
++    // authorize generic replies until this machine has issued a new send.
++    let legacy = &bytes[..extension];
++    let mut r = Reader::new(legacy);
++    copy.restore(&mut r).unwrap();
++    r.finish().unwrap();
++    assert_eq!(save(&copy), legacy);
++    assert!(!copy.input(Frame::UdpRecv { id, data: b"unknown to legacy".to_vec() }));
++
++    // Refusal state survives a save without accepting late gateway data.
++    let mut r = Reader::new(&bytes);
++    copy.restore(&mut r).unwrap();
++    assert!(copy.input(Frame::UdpRefused { id, reason: Refusal::Limit }));
++    let refused = save(&copy);
++    let mut r = Reader::new(&refused);
++    copy.restore(&mut r).unwrap();
++    r.finish().unwrap();
++    assert!(!copy.input(Frame::UdpRecv { id, data: b"late".to_vec() }));
+ }
+ 
+ #[test]
