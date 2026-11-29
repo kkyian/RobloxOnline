@@ -7,10 +7,15 @@ a native emulator on the visitor's computer.
 
 ## Run it
 
-Open the published page in current desktop Chrome or Edge and choose
-**Start Android**. Use a computer with at least 8 GB of RAM and several GB
+Open the published page in current desktop Chrome or Edge and enter the site
+password. Choose **Start Android**. Use a computer with at least 8 GB of RAM and several GB
 of free browser storage. The first launch downloads a large system image;
 later launches resume from the snapshot stored in OPFS.
+
+The password screen also covers the direct `app/` page and remembers an
+unlock for the current browser tab's session. It is a cosmetic client-side
+gate, not access control: the static files are public and the check can be
+bypassed. Only the password's SHA-256 hash is stored in the source.
 
 If browser storage keeps disappearing, add `temporary=1` to the page URL.
 This restores the prepared image in RAM without OPFS. Closing or reloading
@@ -86,7 +91,7 @@ The net7 test reached a world with bidirectional game traffic, but rendering
 was still incorrect and the attempt disconnected with error 277 before
 character movement was verified. See the [attempt record](assets/provenance/uniform-block-binding-verification.json).
 
-The current net8 build also enables supported compressed texture formats
+The net8 release enabled supported compressed texture formats
 before allocating graphics resources. All 111 JavaScript tests and a real
 Chromium compressed-texture draw pass. A warm game retry is pending. See
 the [current verification record](assets/provenance/compressed-texture-verification.json).

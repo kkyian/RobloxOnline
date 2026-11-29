@@ -61,5 +61,5 @@
       "runtime-patches/vetro-uniform-block-binding.patch"
     ]
   },
-  "webVersion": "net8"
+  "webVersion": "net9"
 }

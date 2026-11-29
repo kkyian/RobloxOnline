@@ -1,8 +1,8 @@
 // The guest OS executes in the Vetro WebAssembly worker. This module only
 // coordinates the included app, persistence controls and the surrounding page.
 import { createHostClockSync } from '../node/host-clock.mjs';
-import { createAppLaunch } from '../node/app-launch.mjs?v=net8';
-import { temporarySession, TEMPORARY_SESSION_NOTICE } from '../node/session-storage.mjs?v=net8';
+import { createAppLaunch } from '../node/app-launch.mjs?v=net9';
+import { temporarySession, TEMPORARY_SESSION_NOTICE } from '../node/session-storage.mjs?v=net9';
 const temporary = temporarySession(new URLSearchParams(location.search));
 const PACKAGE = 'com.roblox.client';
 let launchBusy = false;

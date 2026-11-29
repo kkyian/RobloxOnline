@@ -10,9 +10,9 @@
 // results that come from here are the readbacks (ReadPixels, ReadTexture,
 // GetBufferSubData, GetQueryResult).
 
-import * as O from './gl-ops.mjs?v=net8';
-import { normalizeShaderSource } from './shader-compat.mjs?v=net8';
-import { isIdentityTextureSwizzle } from './texture-compat.mjs?v=net8';
+import * as O from './gl-ops.mjs?v=net9';
+import { normalizeShaderSource } from './shader-compat.mjs?v=net9';
+import { isIdentityTextureSwizzle } from './texture-compat.mjs?v=net9';
 
 const KIND = ['texture', 'buffer', 'framebuffer', 'renderbuffer', 'shader', 'program', 'vertexArray', 'sampler', 'query', 'transformFeedback'];
 

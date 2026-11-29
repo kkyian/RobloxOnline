@@ -6,9 +6,23 @@
   <meta name="theme-color" content="#101418">
   <title>RobloxOnline</title>
   <link rel="stylesheet" href="site.css">
-  <script type="module" src="site.mjs?v=net8"></script>
+  <link rel="stylesheet" href="app/access-gate.css?v=net9">
+  <script type="module" src="app/page-entry.mjs?v=net9"></script>
+  <script type="application/x-robloxonline-startup" data-after-unlock data-type="module" data-src="site.mjs?v=net9"></script>
 </head>
-<body>
+<body data-access-locked>
+  <section id="access-gate" aria-labelledby="access-title">
+    <form id="access-form">
+      <p class="access-brand">RobloxOnline</p>
+      <h1 id="access-title">Enter password</h1>
+      <p id="access-hint">Enter the site password to continue.</p>
+      <label for="access-password">Password</label>
+      <input id="access-password" name="password" type="password" autocomplete="current-password" required maxlength="128" aria-describedby="access-hint access-error">
+      <button id="access-submit" type="submit">Continue</button>
+      <p id="access-error" role="alert"></p>
+    </form>
+  </section>
+  <noscript><p>Enable JavaScript to enter the password and start Android.</p></noscript>
   <header class="topbar">
     <a class="wordmark" href="./"><span class="device-icon" aria-hidden="true"></span>RobloxOnline</a>
     <span class="runtime-label">Runs on your device</span>

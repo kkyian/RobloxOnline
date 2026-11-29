@@ -1,0 +1,18 @@
+body[data-access-locked] { min-height: 100dvh; margin: 0; padding: 0; }
+body[data-access-locked] > :not(#access-gate):not(script):not(noscript) { display: none !important; }
+#access-gate, #access-gate * { box-sizing: border-box; }
+#access-gate { min-height: 100dvh; width: 100%; display: grid; place-items: center; padding: 1.5rem; background: #101418; color: #edf3f5; font: 16px/1.5 system-ui, sans-serif; }
+#access-gate[hidden] { display: none !important; }
+#access-gate form { display: grid; gap: .9rem; width: min(100%, 380px); padding: 2rem; border: 1px solid #33414a; border-radius: 12px; background: #182027; }
+#access-gate .access-brand { margin: 0; color: #a0e5cf; font-weight: 650; }
+#access-gate h1 { margin: 0; font-size: 1.7rem; line-height: 1.2; letter-spacing: -.025em; }
+#access-gate p { margin: 0; }
+#access-gate #access-hint { color: #b4c2cc; font-size: .9rem; }
+#access-gate label { display: block; margin-top: .35rem; }
+#access-gate input { width: 100%; min-height: 46px; padding: .65rem .8rem; border: 1px solid #647780; border-radius: 7px; background: #101418; color: #edf3f5; font: inherit; }
+#access-gate button { min-height: 46px; border: 0; border-radius: 7px; padding: .65rem 1rem; background: #a0e5cf; color: #11251f; font: inherit; font-weight: 650; cursor: pointer; }
+#access-gate button:hover:not(:disabled) { background: #b8efde; }
+#access-gate button:disabled { opacity: .6; cursor: wait; }
+#access-gate input:focus-visible, #access-gate button:focus-visible { outline: 3px solid #a0e5cf; outline-offset: 3px; }
+#access-gate #access-error { min-height: 1.5em; color: #ffb7ae; font-size: .9rem; }
+.access-load-error { padding: 1rem; color: #ffb7ae; }

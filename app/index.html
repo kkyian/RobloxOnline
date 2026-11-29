@@ -8,18 +8,31 @@
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="access-gate.css?v=net9">
+  <script type="module" src="page-entry.mjs?v=net9"></script>
   <!-- ADR 0042: cross-origin isolation where the host cannot send COOP/COEP
        (GitHub Pages), only when the threads build or more than one core is
        asked for (?threads=1, ?cpus=2|4|auto): the service worker adds the
        headers, at the cost of one reload on the first visit. -->
-  <script>window.coi = { shouldRegister: () => { const q = new URLSearchParams(location.search); return q.get('threads') === '1' || (q.has('cpus') && q.get('cpus') !== '1'); }, quiet: true };</script>
-  <script src="vendor/coi-serviceworker.js"></script>
-  <script type="module" src="main.mjs?v=net8"></script>
-  <script type="module" src="browser-app.mjs?v=net8"></script>
-  <script type="module" src="prepare-image.mjs"></script>
-  <script type="module" src="auto-prepare.mjs"></script>
+  <script type="application/x-robloxonline-startup" data-after-unlock>window.coi = { shouldRegister: () => { const q = new URLSearchParams(location.search); return q.get('threads') === '1' || (q.has('cpus') && q.get('cpus') !== '1'); }, quiet: true };</script>
+  <script type="application/x-robloxonline-startup" data-after-unlock data-src="vendor/coi-serviceworker.js"></script>
+  <script type="application/x-robloxonline-startup" data-after-unlock data-type="module" data-src="main.mjs?v=net9"></script>
+  <script type="application/x-robloxonline-startup" data-after-unlock data-type="module" data-src="browser-app.mjs?v=net9"></script>
+  <script type="application/x-robloxonline-startup" data-after-unlock data-type="module" data-src="prepare-image.mjs"></script>
+  <script type="application/x-robloxonline-startup" data-after-unlock data-type="module" data-src="auto-prepare.mjs"></script>
 </head>
-<body>
+<body data-access-locked>
+  <section id="access-gate" aria-labelledby="access-title">
+    <form id="access-form">
+      <p class="access-brand">RobloxOnline</p>
+      <h1 id="access-title">Enter password</h1>
+      <p id="access-hint">Enter the site password to continue.</p>
+      <label for="access-password">Password</label>
+      <input id="access-password" name="password" type="password" autocomplete="current-password" required maxlength="128" aria-describedby="access-hint access-error">
+      <button id="access-submit" type="submit">Continue</button>
+      <p id="access-error" role="alert"></p>
+    </form>
+  </section>
   <!-- Zero-choice page (launch.mjs): `app/` starts the phone at once and
        shows only the screen, one progress line, the Apps panel and the
        essential controls; the developer panels are under "Tools".
