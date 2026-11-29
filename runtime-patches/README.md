@@ -1,8 +1,8 @@
 # Vetro runtime patches
 
-The current core includes the UDP relay patch, uniform-block reflection
-fix and transient UDP recovery described below. Apply them in that order
-to the same upstream commit.
+The current core includes the UDP relay, uniform-block reflection,
+transient UDP recovery, framebuffer replay and uniform-block binding
+patches below. Apply them in the order shown to the same upstream commit.
 
 ## UDP relay
 
@@ -30,6 +30,8 @@ git checkout --detach ce9f7a8f1c303ef9d4ab98e4678994559791b1d9
 git apply ../RobloxOnline/runtime-patches/vetro-udp.patch
 git apply ../RobloxOnline/runtime-patches/vetro-uniform-blocks.patch
 git apply ../RobloxOnline/runtime-patches/vetro-udp-recovery.patch
+git apply ../RobloxOnline/runtime-patches/vetro-framebuffer-replay.patch
+git apply ../RobloxOnline/runtime-patches/vetro-uniform-block-binding.patch
 cargo +nightly-2026-09-15 test --locked -p vetro-net
 cargo +nightly-2026-09-15 test --locked -p vetro-gfxstream
 cargo +nightly-2026-09-15 build --locked --release --target wasm32-unknown-unknown -p vetro-wasm
@@ -139,3 +141,36 @@ followed by a fresh send with the same flow ID.
 [Source and artifact digests](udp-recovery-source-sha256.json) identify
 `wasm/vetro_wasm_net2.wasm`. The patch was applied to fresh copies of the
 previous source and every resulting file matched its recorded digest.
+
+## Framebuffer replay
+
+`vetro-framebuffer-replay.patch` removes attachment history when a framebuffer
+is deleted and filters stale entries when rebuilding an older snapshot.
+Live attachments and separate DRAW, READ and default framebuffer bindings
+are preserved. It changes no serialized fields or framebuffer-zero mapping.
+All 23 graphics tests passed at this stage.
+
+[Source and artifact digests](framebuffer-replay-source-sha256.json) identify
+the intermediate `wasm/vetro_wasm_gfx2.wasm` core. A clean Android factory
+image was also restored with that core in Chromium.
+
+## Uniform-block bindings
+
+`vetro-uniform-block-binding.patch` deduplicates blocks shared by vertex and
+fragment shaders. Binding commands carry the block's name so the browser
+executor can resolve the linked WebGL program's actual index. Host block
+ordering and declarations removed by the compiler no longer make a guest
+index select the wrong host block.
+
+The new opcode 121 is appended to the existing protocol. The older numeric
+binding opcode remains available, and the new core requires the matching
+browser executor in this repository. Snapshot format 4 and serialized
+fields are unchanged; legacy duplicate indices are resolved through their
+stored names during replay. All 26 Rust graphics tests and four executor
+regressions passed. A real Chromium draw using the new executor produced
+the expected green pixel with no WebGL error.
+
+[Source and artifact digests](uniform-block-binding-source-sha256.json)
+identify the current `wasm/vetro_wasm_gfx3.wasm` core. The six-file patch
+includes the upstream browser executor changes. RobloxOnline also carries
+its shader and texture compatibility helpers in `app/`.

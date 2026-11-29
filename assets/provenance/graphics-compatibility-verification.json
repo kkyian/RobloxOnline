@@ -41,7 +41,7 @@
   },
   "originalApkChanged": false,
   "publishedFactoryImageChanged": false,
-  "browserRestoreVerified": false,
+  "browserRestoreVerified": true,
   "worldRenderingVerified": false,
   "gameJoinVerified": false,
   "gameplayVerified": false,
@@ -52,5 +52,15 @@
     "streamedRestoreVerified": true,
     "continuedExecutionMatched": true,
     "scope": "public synthetic 64 MiB VM; Android image retest pending"
+  },
+  "browserRestore": {
+    "temporarySession": true,
+    "downloadSeconds": 62,
+    "restoreSeconds": 20.0,
+    "adbReady": true,
+    "clockSyncReady": true,
+    "robloxStartupScreenObserved": true,
+    "gatewayConnected": true,
+    "scope": "Clean net6 factory image in a non-isolated desktop Chromium tab; no signed-in state saved or published"
   }
 }

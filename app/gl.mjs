@@ -10,9 +10,9 @@
 // results that come from here are the readbacks (ReadPixels, ReadTexture,
 // GetBufferSubData, GetQueryResult).
 
-import * as O from './gl-ops.mjs';
-import { normalizeShaderSource } from './shader-compat.mjs?v=net6';
-import { isIdentityTextureSwizzle } from './texture-compat.mjs?v=net6';
+import * as O from './gl-ops.mjs?v=net7';
+import { normalizeShaderSource } from './shader-compat.mjs?v=net7';
+import { isIdentityTextureSwizzle } from './texture-compat.mjs?v=net7';
 
 const KIND = ['texture', 'buffer', 'framebuffer', 'renderbuffer', 'shader', 'program', 'vertexArray', 'sampler', 'query', 'transformFeedback'];
 
@@ -76,7 +76,7 @@ export class WebGlExecutor {
     gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('EXT_color_buffer_half_float');
     this.objs = [null];
-    this.programs = new Map(); // id -> { uniforms: [{base, size, name, array}], cache: Map }
+    this.programs = new Map(); // id -> { uniforms, cache, blockCache }
     this.program = 0;
     this.scratch = [];
     this.scratchElements = gl.createBuffer();
@@ -171,7 +171,7 @@ export class WebGlExecutor {
               case 'framebuffer': x = gl.createFramebuffer(); break;
               case 'renderbuffer': x = gl.createRenderbuffer(); break;
               case 'shader': x = gl.createShader(w[a + 2]); break;
-              case 'program': x = gl.createProgram(); this.programs.set(id, { uniforms: [], cache: new Map() }); break;
+              case 'program': x = gl.createProgram(); this.programs.set(id, { uniforms: [], cache: new Map(), blockCache: new Map() }); break;
               case 'vertexArray': x = gl.createVertexArray(); break;
               case 'sampler': x = gl.createSampler(); break;
               case 'query': x = gl.createQuery(); break;
@@ -321,6 +321,7 @@ export class WebGlExecutor {
           case O.BindAttribLocation: gl.bindAttribLocation(this.#obj(w[a]), w[a + 1], text(w[a + 2], w[a + 3])); break;
           case O.LinkProgram: {
             const p = this.#obj(w[a]);
+            this.programs.get(w[a])?.blockCache.clear();
             gl.linkProgram(p);
             // Host compiler messages stay here (the guest was told "success").
             if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
@@ -341,7 +342,7 @@ export class WebGlExecutor {
               const b = a + 1 + 5 * k;
               uniforms.push({ base: w[b], size: w[b + 1], name: new TextDecoder().decode(names.slice(w[b + 2], w[b + 2] + w[b + 3])), array: !!w[b + 4] });
             }
-            this.programs.set(id, { uniforms, cache: new Map() });
+            this.programs.set(id, { uniforms, cache: new Map(), blockCache: this.programs.get(id)?.blockCache ?? new Map() });
             break;
           }
           case O.Uniformfv: case O.Uniformiv: case O.Uniformuiv: {
@@ -362,6 +363,19 @@ export class WebGlExecutor {
             break;
           }
           case O.UniformBlockBinding: gl.uniformBlockBinding(this.#obj(w[a]), w[a + 1], w[a + 2]); break;
+          case O.UniformBlockBindingName: {
+            const id = w[a], binding = w[a + 1], name = text(w[a + 2], w[a + 3]);
+            const state = this.programs.get(id);
+            if (!state) { this.#warn(`uniform block binding for missing program ${id}`); break; }
+            let index = state.blockCache.get(name);
+            if (index === undefined) {
+              index = gl.getUniformBlockIndex(this.#obj(id), name);
+              state.blockCache.set(name, index);
+            }
+            // The scanner can retain declarations the host compiler removed.
+            if (index !== 0xffffffff) gl.uniformBlockBinding(this.#obj(id), index, binding);
+            break;
+          }
           case O.VertexAttribPointer: gl.vertexAttribPointer(w[a], i32[a + 1], w[a + 2], !!w[a + 3], i32[a + 4], w[a + 5]); break;
           case O.VertexAttribIPointer: gl.vertexAttribIPointer(w[a], i32[a + 1], w[a + 2], i32[a + 3], w[a + 4]); break;
           case O.EnableVertexAttribArray: gl.enableVertexAttribArray(w[a]); break;

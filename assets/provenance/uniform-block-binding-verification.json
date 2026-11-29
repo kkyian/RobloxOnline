@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "observedOn": "2026-11-29",
+  "webVersion": "net7",
+  "core": {
+    "file": "wasm/vetro_wasm_gfx3.wasm",
+    "sha256": "9aad553002b0c3208ff2fb194621728832cf90e732f877b26d868cf4668aaccc",
+    "sourceVerification": "runtime-patches/uniform-block-binding-source-sha256.json"
+  },
+  "scope": "Uniform block identity, legacy snapshot replay, and Chromium drawing checks; fresh Android game retest pending",
+  "uniformBlocks": {
+    "crossStageNamesDeduplicated": true,
+    "hostIndexResolvedByName": true,
+    "optimizedOutDeclarationsSkipped": true,
+    "lookupCacheResetOnRelink": true,
+    "legacyDuplicateSnapshotIndicesHandled": true,
+    "appendedOpcode": 121,
+    "oldNumericOpcodeRetained": true
+  },
+  "chromiumExecutor": {
+    "activeBlocks": 3,
+    "lightingIndex": 2,
+    "oldVirtualIndex": 3,
+    "oldNumericError": 1281,
+    "nameBindingPoint": 3,
+    "pixel": [
+      0,
+      255,
+      0,
+      255
+    ],
+    "webglError": 0,
+    "executorErrors": 0
+  },
+  "tests": {
+    "javascriptPassed": 108,
+    "rustGraphicsPassed": 26,
+    "chromiumExecutorDrawPassed": true
+  },
+  "snapshotFormat": 4,
+  "serializedFieldsChanged": false,
+  "syntheticBackwardCompatibility": {
+    "oldCore": "wasm/vetro_wasm_net2.wasm",
+    "configurationHashPreserved": true,
+    "oldSnapshotRestored": true,
+    "streamedRestoreVerified": true,
+    "continuedExecutionMatched": true,
+    "scope": "Public synthetic 64 MiB VM; no account or Android state"
+  },
+  "launch": {
+    "directActivityRequest": true,
+    "waitForAppDraw": false,
+    "duplicateRequestsCoalesced": true,
+    "manifestOrAndroidResolvedLauncher": true,
+    "browserRetestVerified": false
+  },
+  "originalApkChanged": false,
+  "publishedFactoryImageChanged": false,
+  "browserRestoreVerified": false,
+  "worldRenderingVerified": false,
+  "gameJoinVerified": false,
+  "gameplayVerified": false
+}

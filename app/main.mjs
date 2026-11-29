@@ -1,4 +1,4 @@
-import './install-assets.mjs?v=net6';
+import './install-assets.mjs?v=net7';
 // The Vetro page: starts the machine in the Worker (worker.mjs), shows the
 // virtio-gpu scanout and the cursor, the serial console, and sends keyboard,
 // mouse/touch and the power button to the guest. No bundler and no
@@ -69,13 +69,13 @@ import { keyToBytes, Terminal } from './terminal.mjs';
 import { Canvas2DRenderer, WebGpuRenderer } from './display.mjs';
 import { FilePanel } from './files.mjs';
 import { AnalysisPanels } from './analysis.mjs';
-import { analysisEnabledForTools } from '../node/analysis-control.mjs?v=net6';
+import { analysisEnabledForTools } from '../node/analysis-control.mjs?v=net7';
 import { ANDROID_MACHINE, ANDROID_VERSIONS, DEFAULT_GPU, DEFAULT_MANIFEST, PHASES } from '../node/android.mjs';
-import { CatalogPanel } from './catalog.mjs?v=net6';
+import { CatalogPanel } from './catalog.mjs?v=net7';
 import { CATALOG_URL } from '../node/catalog.mjs';
 import { DEFAULT_GATEWAY } from '../node/relay.mjs';
 import { gatewayUrl } from '../node/gateway-url.mjs';
-import { sessionStorageOptions, temporarySession, TEMPORARY_SESSION_NOTICE } from '../node/session-storage.mjs?v=net6';
+import { sessionStorageOptions, temporarySession, TEMPORARY_SESSION_NOTICE } from '../node/session-storage.mjs?v=net7';
 import { browserIssues, launchPlan, probeBrowser } from './launch.mjs';
 import { DEFAULT_PROFILE, parseProfile, PREBUILT_PROFILES, profileAdbCommands, profileBootParams, profileUrl, STARTER_PROFILES } from '../node/profiles.mjs';
 
@@ -700,6 +700,7 @@ async function installApk(bytes, name = 'app.apk', { open = true } = {}) {
 window.vetroAndroid = {
   state: () => androidState,
   install: installApk,
+  open: (pkg, launcher = null) => adbRequest('open', { package: pkg, launcher }),
   shell: (cmd) => adbRequest('shell', { cmd }),
   devices: () => adbRequest('devices'),
 };
@@ -908,7 +909,7 @@ async function start() {
     prepare: q.get('prepare') === '1',
     // ADR 0042: the threads build (shared memory) for parallel cores or when
     // asked for (`?threads=1`); it needs cross-origin isolation.
-    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm_gfx2.wasm', location.href).href,
+    wasmUrl: new URL(isolated() && (cpus > 1 || q.get('threads') === '1') ? '../wasm/vetro_wasm_threads.wasm' : '../wasm/vetro_wasm_gfx3.wasm', location.href).href,
     cpus,
     kernel,
     initrd: source('initrdUrl', 'initrdFile'),
@@ -990,7 +991,7 @@ async function start() {
     // This build includes one pinned app; no external app catalog is loaded.
   }
   startedAt = performance.now();
-  worker = new Worker(new URL('./worker.mjs?v=net6', import.meta.url), { type: 'module' });
+  worker = new Worker(new URL('./worker.mjs?v=net7', import.meta.url), { type: 'module' });
   worker.onmessage = (e) => {
     const msg = e.data;
     if (panels.onMessage(msg) && msg.type !== 'replay-started' && msg.type !== 'replay-ended') return;

@@ -121,3 +121,4 @@ export const ReadTextureLevel = 117;
 export const ReadBufferData = 118;
 export const BufferUpload = 119;
 export const SurfaceFlush = 120;
+export const UniformBlockBindingName = 121;

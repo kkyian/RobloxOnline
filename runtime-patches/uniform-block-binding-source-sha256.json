@@ -1,0 +1,63 @@
+{
+  "format": 1,
+  "baseRepository": "https://github.com/1vcian/Vetro",
+  "baseCommit": "ce9f7a8f1c303ef9d4ab98e4678994559791b1d9",
+  "toolchain": "nightly-2026-09-15",
+  "basePatches": [
+    "vetro-udp.patch",
+    "vetro-uniform-blocks.patch",
+    "vetro-udp-recovery.patch",
+    "vetro-framebuffer-replay.patch"
+  ],
+  "baseWasmFile": "wasm/vetro_wasm_gfx2.wasm",
+  "baseWasmSha256": "e0ed5e91307e7c648ba0f232854192099c189e909e946de31d9de3e6a017ca1e",
+  "patch": "vetro-uniform-block-binding.patch",
+  "patchSha256": "b71cbc188405715a5b8e29db2f46ad50e5f9530480a1b690d15fe8374a366e01",
+  "files": [
+    {
+      "path": "crates/vetro-gfxstream/src/exec.rs",
+      "originalSha256": "901af419825d44c5f6cb676fcc81c94ae05b36f95f6b52c370defec87f87f793",
+      "appliedSha256": "f58fd62f1dd9b01f8585a2a293bbba13307b52c689af43e26bd05980a6e257ef"
+    },
+    {
+      "path": "crates/vetro-gfxstream/src/gl.rs",
+      "originalSha256": "f613aa1f738c5ca3adbf00ecde3a764bc7c51bc89d84146030b069a5c685dd4b",
+      "appliedSha256": "8f8d207ec9dc4d5fd678a41c4de4e2a7b52f9c8ba277f0c7456007cf412ff1f3"
+    },
+    {
+      "path": "crates/vetro-gfxstream/src/snapshot.rs",
+      "originalSha256": "f8b25ea4303b2ee29a49a4a9fff389e3a1f93bca8d3b2f6e0b9e6a601b40394e",
+      "appliedSha256": "a6388d1b2c893cd2a39e661e2f13b28e896efb7002a4d4d16fd25a7e12e41e69"
+    },
+    {
+      "path": "crates/vetro-gfxstream/src/tests.rs",
+      "originalSha256": "1927764cce8a7dd804d600bc5a1cf33aca297f4ff9be03464c6bfd40334f6de7",
+      "appliedSha256": "fd56e7fb7d1a5900c319fa1630f7fd7b2607dd5f3eca9e9505b5bc11fc33ead9"
+    },
+    {
+      "path": "web/app/gl.mjs",
+      "originalSha256": "92e8b1344bc60c04b89c9a23b2aaa9a24d829e04f003f27ab5701df42b75bd82",
+      "appliedSha256": "1c218d79869afc61da3bc47c3d3aebf839f296541f9803753ba37495198cd838"
+    },
+    {
+      "path": "web/app/gl-ops.mjs",
+      "originalSha256": "92f2463b4007de5061df2a922f2c506253405bdbcd8afc387473a9bb1665d172",
+      "appliedSha256": "fb5e0c7639c2b22660953279307c72ff5c8c5340afdfb09baa542c67b4782324"
+    }
+  ],
+  "verifiedPatchApplies": true,
+  "graphicsTestsPassed": 26,
+  "javascriptExecutorTestsPassed": 4,
+  "wasmFile": "wasm/vetro_wasm_gfx3.wasm",
+  "wasmSize": 3384638,
+  "wasmSha256": "9aad553002b0c3208ff2fb194621728832cf90e732f877b26d868cf4668aaccc",
+  "snapshotFormat": 4,
+  "serializedFieldsChanged": false,
+  "appendedOp": {
+    "code": 121,
+    "name": "UniformBlockBindingName"
+  },
+  "legacyUniformBlockBindingOpRetained": true,
+  "compatibleHostExecutorRequired": true,
+  "scope": "Resolve guest uniform blocks by their names against linked host-program indices during execution and snapshot rebuild, preserving virtual guest indices and existing serialized fields."
+}

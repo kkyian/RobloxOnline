@@ -77,10 +77,15 @@ the gateway needs a network-capable server. `?net=offline` disables it.
 
 ## Current limitations
 
-The November 29 browser test joined an experience through the account's
+The November 29 net5 browser test joined an experience through the account's
 owned-place link and kept bidirectional game traffic active for over three
 minutes. The world loads, but lighting renders incorrectly and character
-movement is still being checked. See the [current join record](assets/provenance/browser-game-join-verification.json).
+movement was not verified. See the [join record](assets/provenance/browser-game-join-verification.json).
+
+The current net7 build fixes shader compilation, stale framebuffer replay
+and uniform-block bindings. Its direct app launch also prevents duplicate
+requests. Graphics regressions and a real Chromium draw pass; the fresh
+Android game retest is pending. See the [current verification record](assets/provenance/uniform-block-binding-verification.json).
 
 Roblox gameplay is not fully verified. The official client can reject emulators
 or devices that fail integrity checks. Preinstalling the app does not remove

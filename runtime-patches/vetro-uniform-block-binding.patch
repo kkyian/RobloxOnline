@@ -1,0 +1,289 @@
+--- a/crates/vetro-gfxstream/src/exec.rs
++++ b/crates/vetro-gfxstream/src/exec.rs
+@@ -189,6 +189,9 @@
+     /// buffers hold the top row first), with 0 as is (a pbuffer bound as a
+     /// texture).
+     SurfaceFlush,
++    /// program, binding, name blob: the executor resolves the host block
++    /// index by name instead of assuming the guest's declaration order.
++    UniformBlockBindingName,
+ }
+ 
+ /// Object kinds of [`Code::Create`] / [`Code::Delete`].
+--- a/crates/vetro-gfxstream/src/gl.rs
++++ b/crates/vetro-gfxstream/src/gl.rs
+@@ -125,6 +125,12 @@
+     /// The uniform owning virtual location `loc`.
+     pub fn uniform_at(&self, loc: i32) -> Option<&UniformLoc> {
+         self.uniforms.iter().find(|u| loc >= u.base && loc < u.base + u.var.size as i32)
++    }
++
++    /// Resolve saved virtual indices without changing their snapshot layout.
++    pub(crate) fn block_name(&self, index: u32) -> Option<String> {
++        let block = self.blocks.get(index as usize)?;
++        Some(if block.size > 1 { format!("{}[0]", block.name) } else { block.name.clone() })
+     }
+ }
+ 
+@@ -1286,13 +1292,19 @@
+             words.extend_from_slice(&[u.base as u32, u.var.size, off, len, u.var.array as u32]);
+         }
+         self.ops.op_blob(Code::ProgramUniforms, &words, &names);
+-        let blocks: Vec<glsl::Block> = vs.blocks.iter().chain(&fs.blocks).cloned().collect();
++        let mut blocks: Vec<glsl::Block> = Vec::new();
++        for block in vs.blocks.iter().chain(&fs.blocks) {
++            if !blocks.iter().any(|b| b.name == block.name) {
++                blocks.push(block.clone());
++            }
++        }
+         if let Some(p) = self.program_mut(t, name) {
+             p.linked = true;
+             p.uniforms = uniforms;
+             p.attribs = attribs;
+             p.blocks = blocks;
+             p.values.clear();
++            p.block_bindings.clear();
+         }
+     }
+ 
+@@ -1980,24 +1992,28 @@
+                 r.ret = u64::from(idx);
+             }
+             g::glUniformBlockBinding => {
+-                if let Some(p) = self.program_mut(t, a.u(0)) {
++                let named = self.program_mut(t, a.u(0)).and_then(|p| {
++                    let name = p.block_name(a.u(1))?;
+                     p.block_bindings.insert(a.u(1), a.u(2));
+-                }
+-                if let Some(pid) = self.share_of(t).and_then(|s| s.programs.get(&a.u(0))).map(|p| p.id) {
+-                    self.ops.op(Code::UniformBlockBinding, &[pid, a.u(1), a.u(2)]);
++                    Some((p.id, name))
++                });
++                if let Some((pid, name)) = named {
++                    self.ops.op_blob(Code::UniformBlockBindingName, &[pid, a.u(2)], name.as_bytes());
+                 }
+             }
+             g::glGetActiveUniformBlockiv => {
+-                let blk = self
+-                    .share_of(t)
+-                    .and_then(|s| s.programs.get(&a.u(0)))
+-                    .and_then(|p| p.blocks.get(a.u(1) as usize).cloned());
+-                let v = blk.map_or(0, |b| match a.u(2) {
+-                    0x8A3F => b.binding.unwrap_or(0) as i32, // UNIFORM_BLOCK_BINDING
++                let blk = self.share_of(t).and_then(|s| s.programs.get(&a.u(0))).and_then(|p| {
++                    p.blocks
++                        .get(a.u(1) as usize)
++                        .cloned()
++                        .map(|b| (b, p.block_bindings.get(&a.u(1)).copied()))
++                });
++                let v = blk.map_or(0, |(b, binding)| match a.u(2) {
++                    0x8A3F => binding.or(b.binding).unwrap_or(0) as i32, // UNIFORM_BLOCK_BINDING
+                     0x8A40 => b.std140_size().and_then(|n| i32::try_from(n).ok()).unwrap_or(0), // DATA_SIZE
+-                    0x8A41 => b.name.len() as i32 + 1,       // NAME_LENGTH
+-                    0x8A42 => b.members.len() as i32,        // ACTIVE_UNIFORMS
+-                    0x8A44 | 0x8A46 => 1,                    // REFERENCED_BY_*
++                    0x8A41 => b.name.len() as i32 + 1,                   // NAME_LENGTH
++                    0x8A42 => b.members.len() as i32,                    // ACTIVE_UNIFORMS
++                    0x8A44 | 0x8A46 => 1,                                // REFERENCED_BY_*
+                     _ => 0,
+                 });
+                 r.out_i32s(0, &[v]);
+--- a/crates/vetro-gfxstream/src/snapshot.rs
++++ b/crates/vetro-gfxstream/src/snapshot.rs
+@@ -1044,7 +1044,9 @@
+             }
+             o.op_blob(Code::ProgramUniforms, &words, &names);
+             for (&idx, &b) in &p.block_bindings {
+-                o.op(Code::UniformBlockBinding, &[p.id, idx, b]);
++                if let Some(name) = p.block_name(idx) {
++                    o.op_blob(Code::UniformBlockBindingName, &[p.id, b], name.as_bytes());
++                }
+             }
+             if !p.values.is_empty() {
+                 o.op(Code::UseProgram, &[p.id]);
+--- a/crates/vetro-gfxstream/src/tests.rs
++++ b/crates/vetro-gfxstream/src/tests.rs
+@@ -125,6 +125,119 @@
+         ),
+     );
+     assert_eq!(gu.u32(1), 8192, "512 std140 vec4 elements occupy 8192 bytes, not 32768");
++}
++
++fn uniform_block_program() -> (Guest, Rc<RefCell<Log>>, u32) {
++    let (mut gu, log) = guest();
++    gu.open(1, "pipe:opengles");
++    let mut init = 0u32.to_le_bytes().to_vec();
++    init.extend(call(rc::rcCreateContext, &[V::S(1), V::S(0), V::S(3)]));
++    gu.send(1, &init);
++    let ctx = gu.u32(1);
++    gu.send(1, &call(rc::rcMakeCurrent, &[V::S(u64::from(ctx)), V::S(0), V::S(0)]));
++    assert_eq!(gu.u32(1), 1);
++    gu.send(1, &call(g::glCreateProgram, &[]));
++    let program = gu.u32(1);
++    for (ty, source) in [
++        (
++            0x8B31,
++            "#version 300 es\nlayout(std140) uniform Globals { vec4 g; }; layout(std140) uniform Instances { vec4 i; }; void main() { gl_Position = g + i; }\n\0",
++        ),
++        (
++            0x8B30,
++            "#version 300 es\nprecision highp float; layout(std140) uniform Globals { vec4 g; }; layout(std140) uniform Lighting { vec4 l; }; out vec4 color; void main() { color = g + l; }\n\0",
++        ),
++    ] {
++        gu.send(1, &call(g::glCreateShader, &[V::S(ty)]));
++        let shader = gu.u32(1);
++        let mut calls = call(
++            g::glShaderString,
++            &[V::S(u64::from(shader)), V::B(source.as_bytes()), V::S(source.len() as u64)],
++        );
++        calls.extend(call(g::glCompileShader, &[V::S(u64::from(shader))]));
++        calls.extend(call(g::glAttachShader, &[V::S(u64::from(program)), V::S(u64::from(shader))]));
++        gu.send(1, &calls);
++    }
++    gu.send(1, &call(g::glLinkProgram, &[V::S(u64::from(program))]));
++    (gu, log, program)
++}
++
++fn block_binding(gu: &mut Guest, program: u32, index: u32) -> u32 {
++    gu.send(
++        1,
++        &call(
++            g::glGetActiveUniformBlockiv,
++            &[V::S(u64::from(program)), V::S(u64::from(index)), V::S(0x8A3F), V::O(4)],
++        ),
++    );
++    gu.u32(1)
++}
++
++fn named_block_bindings(log: &Rc<RefCell<Log>>) -> Vec<(u32, u32, String)> {
++    let mut bindings = Vec::new();
++    for (words, blob) in &log.borrow().batches {
++        let mut i = 0;
++        while i < words.len() {
++            let n = (words[i] & 0xffff) as usize;
++            if words[i] >> 16 == Code::UniformBlockBindingName as u32 {
++                let a = &words[i + 1..i + n];
++                let name = &blob[a[2] as usize..(a[2] + a[3]) as usize];
++                bindings.push((a[0], a[1], String::from_utf8(name.to_vec()).unwrap()));
++            }
++            i += n;
++        }
++    }
++    bindings
++}
++
++#[test]
++fn shared_uniform_blocks_have_unique_indices_and_bind_by_name() {
++    let (mut gu, log, program) = uniform_block_program();
++    gu.send(1, &call(g::glGetProgramiv, &[V::S(u64::from(program)), V::S(0x8A36), V::O(4)]));
++    assert_eq!(gu.u32(1), 3, "a block shared by both stages is one program block");
++    for (expected, name) in [b"Globals\0".as_slice(), b"Instances\0", b"Lighting\0"].iter().enumerate() {
++        gu.send(1, &call(g::glGetUniformBlockIndex, &[V::S(u64::from(program)), V::B(name)]));
++        assert_eq!(gu.u32(1), expected as u32);
++    }
++    assert_eq!(block_binding(&mut gu, program, 2), 0);
++    gu.send(1, &call(g::glUniformBlockBinding, &[V::S(u64::from(program)), V::S(2), V::S(7)]));
++    assert_eq!(block_binding(&mut gu, program, 2), 7);
++    gu.gfx.flush_ops();
++    let host = gu.gfx.gl.shares.values().find_map(|s| s.programs.get(&program)).unwrap().id;
++    assert_eq!(named_block_bindings(&log), vec![(host, 7, "Lighting".into())]);
++    assert!(!ops(&log).iter().any(|(code, _)| *code == Code::UniformBlockBinding));
++}
++
++#[test]
++fn relinking_resets_uniform_block_bindings_to_the_shader_defaults() {
++    let (mut gu, _log, program) = uniform_block_program();
++    gu.send(1, &call(g::glUniformBlockBinding, &[V::S(u64::from(program)), V::S(2), V::S(7)]));
++    assert_eq!(block_binding(&mut gu, program, 2), 7);
++    gu.send(1, &call(g::glLinkProgram, &[V::S(u64::from(program))]));
++    assert_eq!(block_binding(&mut gu, program, 2), 0);
++    let p = gu.gfx.gl.shares.values().find_map(|s| s.programs.get(&program)).unwrap();
++    assert_eq!(p.blocks.len(), 3);
++    assert!(p.block_bindings.is_empty());
++}
++
++#[test]
++fn legacy_snapshot_duplicate_block_indices_replay_the_saved_binding_by_name() {
++    let (mut gu, _log, program) = uniform_block_program();
++    let p = gu.gfx.gl.shares.values_mut().find_map(|s| s.programs.get_mut(&program)).unwrap();
++    let globals = p.blocks[0].clone();
++    p.blocks.insert(2, globals); // The legacy format stored VS + FS declarations.
++    p.block_bindings.insert(3, 7);
++    let host = p.id;
++    let mut writer = vetro_snapshot::Writer::new();
++    gu.gfx.save_state(&mut writer);
++    let bytes = writer.into_bytes();
++    let (mut restored, log) = guest();
++    restored.gfx.restore_state(&mut vetro_snapshot::Reader::new(&bytes)).unwrap();
++    let p = restored.gfx.gl.shares.values().find_map(|s| s.programs.get(&program)).unwrap();
++    assert_eq!(p.blocks.len(), 4, "restore preserves the serialized virtual indices");
++    assert_eq!(p.blocks[3].name, "Lighting");
++    assert_eq!(named_block_bindings(&log), vec![(host, 7, "Lighting".into())]);
++    assert!(!ops(&log).iter().any(|(code, _)| *code == Code::UniformBlockBinding));
+ }
+ 
+ /// A window surface on a gralloc buffer, a GL program and a frame, like
+--- a/web/app/gl.mjs
++++ b/web/app/gl.mjs
+@@ -74,7 +74,7 @@
+     gl.getExtension('EXT_color_buffer_float');
+     gl.getExtension('EXT_color_buffer_half_float');
+     this.objs = [null];
+-    this.programs = new Map(); // id -> { uniforms: [{base, size, name, array}], cache: Map }
++    this.programs = new Map(); // id -> { uniforms, cache, blockCache }
+     this.program = 0;
+     this.scratch = [];
+     this.scratchElements = gl.createBuffer();
+@@ -169,7 +169,7 @@
+               case 'framebuffer': x = gl.createFramebuffer(); break;
+               case 'renderbuffer': x = gl.createRenderbuffer(); break;
+               case 'shader': x = gl.createShader(w[a + 2]); break;
+-              case 'program': x = gl.createProgram(); this.programs.set(id, { uniforms: [], cache: new Map() }); break;
++              case 'program': x = gl.createProgram(); this.programs.set(id, { uniforms: [], cache: new Map(), blockCache: new Map() }); break;
+               case 'vertexArray': x = gl.createVertexArray(); break;
+               case 'sampler': x = gl.createSampler(); break;
+               case 'query': x = gl.createQuery(); break;
+@@ -315,6 +315,7 @@
+           case O.BindAttribLocation: gl.bindAttribLocation(this.#obj(w[a]), w[a + 1], text(w[a + 2], w[a + 3])); break;
+           case O.LinkProgram: {
+             const p = this.#obj(w[a]);
++            this.programs.get(w[a])?.blockCache.clear();
+             gl.linkProgram(p);
+             // Host compiler messages stay here (the guest was told "success").
+             if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+@@ -335,7 +336,7 @@
+               const b = a + 1 + 5 * k;
+               uniforms.push({ base: w[b], size: w[b + 1], name: new TextDecoder().decode(names.slice(w[b + 2], w[b + 2] + w[b + 3])), array: !!w[b + 4] });
+             }
+-            this.programs.set(id, { uniforms, cache: new Map() });
++            this.programs.set(id, { uniforms, cache: new Map(), blockCache: this.programs.get(id)?.blockCache ?? new Map() });
+             break;
+           }
+           case O.Uniformfv: case O.Uniformiv: case O.Uniformuiv: {
+@@ -356,6 +357,19 @@
+             break;
+           }
+           case O.UniformBlockBinding: gl.uniformBlockBinding(this.#obj(w[a]), w[a + 1], w[a + 2]); break;
++          case O.UniformBlockBindingName: {
++            const id = w[a], binding = w[a + 1], name = text(w[a + 2], w[a + 3]);
++            const state = this.programs.get(id);
++            if (!state) { this.#warn(`uniform block binding for missing program ${id}`); break; }
++            let index = state.blockCache.get(name);
++            if (index === undefined) {
++              index = gl.getUniformBlockIndex(this.#obj(id), name);
++              state.blockCache.set(name, index);
++            }
++            // The scanner can retain declarations the host compiler removed.
++            if (index !== 0xffffffff) gl.uniformBlockBinding(this.#obj(id), index, binding);
++            break;
++          }
+           case O.VertexAttribPointer: gl.vertexAttribPointer(w[a], i32[a + 1], w[a + 2], !!w[a + 3], i32[a + 4], w[a + 5]); break;
+           case O.VertexAttribIPointer: gl.vertexAttribIPointer(w[a], i32[a + 1], w[a + 2], i32[a + 3], w[a + 4]); break;
+           case O.EnableVertexAttribArray: gl.enableVertexAttribArray(w[a]); break;
+--- a/web/app/gl-ops.mjs
++++ b/web/app/gl-ops.mjs
+@@ -121,3 +121,4 @@
+ export const ReadBufferData = 118;
+ export const BufferUpload = 119;
+ export const SurfaceFlush = 120;
++export const UniformBlockBindingName = 121;

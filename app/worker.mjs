@@ -1,5 +1,5 @@
 import { snapshotToBlob } from './snapshot-blob.mjs';
-import './install-assets.mjs?v=net6';
+import './install-assets.mjs?v=net7';
 // The app's Worker: the vetro-wasm machine runs here, in quanta, off the
 // page's thread. It receives the configuration and the inputs (keyboard,
 // pointer, touch, console, power button) as messages, and sends the page
@@ -119,16 +119,16 @@ import './install-assets.mjs?v=net6';
 // differs from the SwiftShader path's (devices and boot parameters).
 
 import { DEV, INOTIFY, INPUT, instantiate, Machine, setGlExecutor, TIMELINE_EFFECT, TIMELINE_INPUT } from '../node/vetro.mjs';
-import { WebGlExecutor } from './gl.mjs?v=net6';
+import { WebGlExecutor } from './gl.mjs?v=net7';
 import { Recording } from '../node/recording.mjs';
 import { BlobSource, DiskFeeder, LayoutSource, MemoryCache, OpfsCache, prefetchBlocks, RangeSource } from '../node/disk.mjs';
-import { AdbClient } from '../node/adb.mjs?v=net6';
+import { AdbClient } from '../node/adb.mjs?v=net7';
 import { apkInfo } from '../node/apk.mjs';
 import { ANDROID_DISK, ANDROID_HOME_NS, ANDROID_PARAMS, ANDROID_WAKE, ANDROID_GRAPHICS, BootProgress, GFXSTREAM_PARAMS, gridColors, HOME_DRAW_NS, HOME_MIN_COLORS, HOME_POLL_NS, HOME_QUERY, isHome, machineDevices } from '../node/android.mjs';
-import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net6';
+import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net7';
 import { BackgroundSave } from '../node/background-save.mjs';
-import { sessionStorageOptions, snapshotStorageKind, snapshotSavesAllowed } from '../node/session-storage.mjs?v=net6';
-import { createAnalysisControl } from '../node/analysis-control.mjs?v=net6';
+import { sessionStorageOptions, snapshotStorageKind, snapshotSavesAllowed } from '../node/session-storage.mjs?v=net7';
+import { createAnalysisControl } from '../node/analysis-control.mjs?v=net7';
 import { down as relayDown, GatewayClient, online as relayOnline } from '../node/relay.mjs?v=udp1';
 import { androidSnapshotKey, checkCachedPrebuilt, downloadPrebuilt, findPrebuilt, PREBUILT_CHUNK, prebuiltBlocksUrl, prebuiltSnapUrl } from '../node/prebuilt.mjs?v=udp1';
 
@@ -443,7 +443,7 @@ function getSaver() {
     if (typeof Worker === 'undefined' || !wasmModule) return ok(null);
     let w;
     try {
-      w = new Worker(new URL('./save-worker.mjs?v=net6', import.meta.url), { type: 'module' });
+      w = new Worker(new URL('./save-worker.mjs?v=net7', import.meta.url), { type: 'module' });
     } catch (e) {
       status(`snapshots in the foreground: no saver Worker (${e.message ?? e})`);
       return ok(null);
@@ -1118,7 +1118,9 @@ async function adbOpen(pkg, launcher, msg) {
   m.timelineInput(TIMELINE_INPUT.OTHER, `open ${pkg}`);
   post({ type: 'adb-progress', id: msg.id, text: `requesting launch of ${component}` });
   const r = await adb.shell(`am start -n '${component}'`);
-  return { component, start: `${r.stdout}${r.stderr}`.trim() };
+  const start = `${r.stdout}${r.stderr}`.trim();
+  if (Number.isInteger(r.exitCode) && r.exitCode !== 0) throw new Error(`launch request failed (exit ${r.exitCode})${start ? `: ${start}` : ''}`);
+  return { component, start };
 }
 
 function apply(msg) {
@@ -1495,6 +1497,7 @@ async function loop() {
   /** Guest time ahead of the real clock (ms). */
   const aheadMs = () => guestMs() - (performance.now() - clock.t0 - clock.paused);
   let lastStats = 0;
+  let maxSliceMs = 0;
   let lastProfile = 0;
   let lastPersist = performance.now();
   // Last guest activity (guest time) and rest already used.
@@ -1584,6 +1587,8 @@ async function loop() {
       if (stop !== 'Budget' || performance.now() - slice > SLICE_MS) break;
       if (realtime && aheadMs() > AHEAD_MS) break;
     }
+    // Includes any disk wait inside a run slice; excludes yields and idle waits.
+    maxSliceMs = Math.max(maxSliceMs, performance.now() - slice);
     if (mode === 'paused') continue;
     adjustSpeed(performance.now());
     if (flush()) activity();
@@ -1629,6 +1634,9 @@ async function loop() {
       const mips = Number(m.steps - steps0) / ((now - wall0) * 1000);
       post({
         type: 'stats',
+        sampledAt: absNow(),
+        lastRunStop: stop,
+        maxSliceMs,
         adb: android?.adb ? { ready: android.adbReady, banner: android.adb.banner, bytes: android.adb.stats,
           streams: [...android.adb.streams.values()].map((s) => ({ service: s.service, remote: s.remote, closed: s.closed })) } : null,
         steps: Number(m.steps),

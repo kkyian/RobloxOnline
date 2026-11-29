@@ -1,16 +1,20 @@
 // The guest OS executes in the Vetro WebAssembly worker. This module only
 // coordinates the included app, persistence controls and the surrounding page.
 import { createHostClockSync } from '../node/host-clock.mjs';
-import { temporarySession, TEMPORARY_SESSION_NOTICE } from '../node/session-storage.mjs?v=net6';
+import { createAppLaunch } from '../node/app-launch.mjs?v=net7';
+import { temporarySession, TEMPORARY_SESSION_NOTICE } from '../node/session-storage.mjs?v=net7';
 const temporary = temporarySession(new URLSearchParams(location.search));
 const PACKAGE = 'com.roblox.client';
+let launchBusy = false;
+let launchState = 'idle';
+let launcher = null;
 const status = document.createElement('p');
 status.className = 'included-app-status';
 status.setAttribute('role', 'status');
 document.querySelector('header').after(status);
 const report = (text, more = {}) => {
   status.textContent = text;
-  window.parent.postMessage({ source: 'browser-android-runtime', text, ...more, temporary, durableSave: !temporary }, location.origin);
+  window.parent.postMessage({ source: 'browser-android-runtime', text, ...more, openBusy: launchBusy, launchState, temporary, durableSave: !temporary }, location.origin);
 };
 let ready = false;
 const clock = createHostClockSync({ shell: (command) => window.vetroAndroid.shell(command) });
@@ -18,9 +22,26 @@ window.vetroClock = { sync: clock.sync, status: clock.status };
 const clockError = (error) => console.warn(`Android clock: ${error.message}`);
 const ipcBusy = () => window.vetroState?.stats?.adb?.streams?.some((stream) => !stream.closed) ?? false;
 document.addEventListener('visibilitychange', () => {
-  if (ready && document.visibilityState === 'visible') clock.sync().catch(clockError);
+  if (ready && !launchBusy && !ipcBusy() && document.visibilityState === 'visible') clock.sync().catch(clockError);
 });
 let installed = false;
+const appLaunch = createAppLaunch({
+  syncClock: () => clock.sync(),
+  open: async () => {
+    // Reuse the catalog's Worker open operation (am start without -W).
+    // Its package-manager fallback resolves preinstalled apps once; an APK
+    // installed here already supplies its exact manifest launcher.
+    const result = await window.vetroAndroid.open(PACKAGE, launcher);
+    if (result?.component?.startsWith(PACKAGE + '/')) launcher = result.component.slice(PACKAGE.length + 1);
+    return result;
+  },
+  onState: ({ phase, busy, error }) => {
+    launchBusy = busy;
+    launchState = phase;
+    const text = busy ? 'Requesting Roblox launch…' : error ? `Roblox launch request failed: ${error}` : 'Roblox launch requested. It may take a while to appear.';
+    report(text, { ready, robloxInstalled: installed });
+  },
+});
 let lastNetwork = '';
 function networkText() {
   const gateway = window.vetroState?.stats?.gateway;
@@ -41,7 +62,7 @@ setInterval(() => {
   const text = networkText();
   if (text === lastNetwork) return;
   lastNetwork = text;
-  report(installed ? `Android ready. Roblox is installed. ${text}` : text, { ready, robloxInstalled: installed, networkText: text });
+  report(launchBusy ? status.textContent : installed ? `Android ready. Roblox is installed. ${text}` : text, { ready, robloxInstalled: installed, networkText: text });
 }, 1000);
 window.addEventListener('message', async (event) => {
   if (event.origin !== location.origin || event.source !== window.parent || event.data?.source !== 'browser-android-shell') return;
@@ -51,11 +72,8 @@ window.addEventListener('message', async (event) => {
     else document.getElementById('save').click();
   }
   if (event.data.action === 'open-roblox' || event.data.action === 'retry-roblox') {
-    try {
-      await clock.sync();
-      await window.vetroAndroid.shell(`monkey -p ${PACKAGE} -c android.intent.category.LAUNCHER 1`);
-    }
-    catch (error) { report(`Roblox could not open: ${error.message}`, { ready: true, robloxInstalled: true }); }
+    if (!installed) return;
+    appLaunch.launch().catch(() => {}); // onState reports failures and permits retry.
   }
 });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -81,7 +99,7 @@ async function prepareIncludedApp() {
   report('Preparing Android…');
   await clock.sync();
   ready = true;
-  clock.start({ shouldSync: () => ready && document.visibilityState === 'visible' && !ipcBusy(), onError: clockError });
+  clock.start({ shouldSync: () => ready && !launchBusy && document.visibilityState === 'visible' && !ipcBusy(), onError: clockError });
   report('Android is running on your device. Checking Roblox…', { ready: true });
   const response = await fetch('../build-info.json', { cache: 'no-cache' });
   if (!response.ok) throw new Error(`Build information unavailable (${response.status})`);
@@ -104,6 +122,7 @@ async function prepareIncludedApp() {
   if (sum !== build.roblox.sha256) throw new Error('The bundled Roblox package failed its integrity check.');
   const result = await window.vetroAndroid.install(bytes, 'Roblox.apk', { open: false });
   if (result.info?.package !== PACKAGE) throw new Error('The installed package is not com.roblox.client.');
+  launcher = result.info.launcher ?? null;
   if (temporary) report(`Roblox installed. ${TEMPORARY_SESSION_NOTICE}`, { ready: true, robloxInstalled: true });
   else {
     report('Roblox installed. Saving Android to this browser…', { ready: true, robloxInstalled: true });

@@ -41,23 +41,25 @@
     "guestClockVerified": true,
     "androidHttpsVerified": true,
     "browserVerification": "assets/provenance/browser-startup-verification.json",
-    "gameJoinVerification": "assets/provenance/graphics-compatibility-verification.json",
+    "gameJoinVerification": "assets/provenance/uniform-block-binding-verification.json",
     "udpRecoveryVerification": "assets/provenance/udp-recovery-verification.json",
     "runtimeControlsVerification": "assets/provenance/runtime-controls-verification.json",
     "previousGameJoinVerification": "assets/provenance/browser-game-join-verification.json",
-    "graphicsVerification": "assets/provenance/graphics-compatibility-verification.json"
+    "graphicsVerification": "assets/provenance/uniform-block-binding-verification.json",
+    "previousGraphicsVerification": "assets/provenance/graphics-compatibility-verification.json"
   },
   "core": {
-    "file": "wasm/vetro_wasm_gfx2.wasm",
-    "sha256": "e0ed5e91307e7c648ba0f232854192099c189e909e946de31d9de3e6a017ca1e",
-    "size": 3384820,
+    "file": "wasm/vetro_wasm_gfx3.wasm",
+    "sha256": "9aad553002b0c3208ff2fb194621728832cf90e732f877b26d868cf4668aaccc",
+    "size": 3384638,
     "sourcePatch": "runtime-patches/vetro-udp.patch",
     "sourcePatches": [
       "runtime-patches/vetro-udp.patch",
       "runtime-patches/vetro-uniform-blocks.patch",
       "runtime-patches/vetro-udp-recovery.patch",
-      "runtime-patches/vetro-framebuffer-replay.patch"
+      "runtime-patches/vetro-framebuffer-replay.patch",
+      "runtime-patches/vetro-uniform-block-binding.patch"
     ]
   },
-  "webVersion": "net6"
+  "webVersion": "net7"
 }

@@ -1,9 +1,10 @@
-import { guestLaunchUrl } from './node/gateway-url.mjs?v=net6';
-import { temporarySession, TEMPORARY_SESSION_NOTICE } from './node/session-storage.mjs?v=net6';
+import { guestLaunchUrl } from './node/gateway-url.mjs?v=net7';
+import { temporarySession, TEMPORARY_SESSION_NOTICE } from './node/session-storage.mjs?v=net7';
 const $ = (id) => document.getElementById(id);
 const frame = $('android-frame');
 let packageInfo = null;
 let launchUrl;
+let openBusy = false;
 const temporary = temporarySession(new URLSearchParams(location.search));
 if (temporary) {
   const notice = document.createElement('p');
@@ -54,7 +55,15 @@ function send(action) {
   frame.contentWindow?.postMessage({ source: 'browser-android-shell', action }, location.origin);
 }
 $('save-state').addEventListener('click', () => { if (!temporary) send('save'); });
-$('open-roblox').addEventListener('click', () => send('open-roblox'));
+$('open-roblox').addEventListener('click', () => {
+  if (openBusy) return;
+  openBusy = true;
+  $('open-roblox').disabled = true;
+  $('open-roblox').textContent = 'Requesting…';
+  $('open-roblox').setAttribute('aria-busy', 'true');
+  $('device-status').textContent = 'Requesting Roblox launch…';
+  send('open-roblox');
+});
 $('fullscreen').addEventListener('click', async () => {
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
@@ -66,6 +75,11 @@ window.addEventListener('message', (event) => {
   const data = event.data;
   if (typeof data.text === 'string') $('device-status').textContent = data.text;
   if (data.ready) $('save-state').disabled = temporary || data.durableSave === false;
-  if (data.robloxInstalled) $('open-roblox').disabled = false;
+  if (typeof data.openBusy === 'boolean') {
+    openBusy = data.openBusy;
+    $('open-roblox').textContent = openBusy ? 'Requesting…' : 'Open Roblox';
+    $('open-roblox').setAttribute('aria-busy', String(openBusy));
+  }
+  if (data.robloxInstalled) $('open-roblox').disabled = openBusy;
   if (typeof data.networkText === 'string') $('network-note').textContent = data.networkText;
 });
