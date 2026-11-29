@@ -1,5 +1,5 @@
 import { snapshotToBlob } from './snapshot-blob.mjs';
-import './install-assets.mjs?v=net5';
+import './install-assets.mjs?v=net6';
 // The app's Worker: the vetro-wasm machine runs here, in quanta, off the
 // page's thread. It receives the configuration and the inputs (keyboard,
 // pointer, touch, console, power button) as messages, and sends the page
@@ -119,16 +119,16 @@ import './install-assets.mjs?v=net5';
 // differs from the SwiftShader path's (devices and boot parameters).
 
 import { DEV, INOTIFY, INPUT, instantiate, Machine, setGlExecutor, TIMELINE_EFFECT, TIMELINE_INPUT } from '../node/vetro.mjs';
-import { WebGlExecutor } from './gl.mjs';
+import { WebGlExecutor } from './gl.mjs?v=net6';
 import { Recording } from '../node/recording.mjs';
 import { BlobSource, DiskFeeder, LayoutSource, MemoryCache, OpfsCache, prefetchBlocks, RangeSource } from '../node/disk.mjs';
-import { AdbClient } from '../node/adb.mjs?v=net5';
+import { AdbClient } from '../node/adb.mjs?v=net6';
 import { apkInfo } from '../node/apk.mjs';
 import { ANDROID_DISK, ANDROID_HOME_NS, ANDROID_PARAMS, ANDROID_WAKE, ANDROID_GRAPHICS, BootProgress, GFXSTREAM_PARAMS, gridColors, HOME_DRAW_NS, HOME_MIN_COLORS, HOME_POLL_NS, HOME_QUERY, isHome, machineDevices } from '../node/android.mjs';
-import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net5';
+import { autoSaveDue, DiskOverlay, fromBase64, opfsFile, SAVE_QUIET_MS, sha256Hex, SnapshotStore, snapshotKey, staleReason, toBase64 } from '../node/persist.mjs?v=net6';
 import { BackgroundSave } from '../node/background-save.mjs';
-import { sessionStorageOptions, snapshotStorageKind, snapshotSavesAllowed } from '../node/session-storage.mjs?v=net5';
-import { createAnalysisControl } from '../node/analysis-control.mjs?v=net5';
+import { sessionStorageOptions, snapshotStorageKind, snapshotSavesAllowed } from '../node/session-storage.mjs?v=net6';
+import { createAnalysisControl } from '../node/analysis-control.mjs?v=net6';
 import { down as relayDown, GatewayClient, online as relayOnline } from '../node/relay.mjs?v=udp1';
 import { androidSnapshotKey, checkCachedPrebuilt, downloadPrebuilt, findPrebuilt, PREBUILT_CHUNK, prebuiltBlocksUrl, prebuiltSnapUrl } from '../node/prebuilt.mjs?v=udp1';
 
@@ -443,7 +443,7 @@ function getSaver() {
     if (typeof Worker === 'undefined' || !wasmModule) return ok(null);
     let w;
     try {
-      w = new Worker(new URL('./save-worker.mjs?v=net5', import.meta.url), { type: 'module' });
+      w = new Worker(new URL('./save-worker.mjs?v=net6', import.meta.url), { type: 'module' });
     } catch (e) {
       status(`snapshots in the foreground: no saver Worker (${e.message ?? e})`);
       return ok(null);

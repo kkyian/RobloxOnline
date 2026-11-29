@@ -1,0 +1,201 @@
+--- a/crates/vetro-gfxstream/src/gl.rs
++++ b/crates/vetro-gfxstream/src/gl.rs
+@@ -2950,6 +2950,7 @@
+                 let Some(c) = self.ctxs.get_mut(&t.ctx) else { return };
+                 let Some(id) = c.fbos.remove(name) else { return };
+                 c.attachments.retain(|k, _| k.0 != id);
++                c.fb_ops.retain(|k, _| k.0 != id);
+                 (Kind::Framebuffer, id)
+             }
+             g::glDeleteQueries => {
+--- a/crates/vetro-gfxstream/src/snapshot.rs
++++ b/crates/vetro-gfxstream/src/snapshot.rs
+@@ -1064,6 +1064,7 @@
+     }
+     for c in gl.ctxs.values() {
+         create(Kind::VertexArray, c.default_vao, 0);
++        let live_fbos: BTreeSet<_> = c.fbos.pairs().into_iter().map(|(_, id)| id).collect();
+         for (_, id) in c.fbos.pairs() {
+             create(Kind::Framebuffer, id, 0);
+         }
+@@ -1077,6 +1078,11 @@
+             create(Kind::TransformFeedback, id, 0);
+         }
+         for (&(fbo, _), (code, args)) in &c.fb_ops {
++            // Older snapshots retained attachment history after FBO deletion.
++            // Replaying it would bind a missing host object as framebuffer 0.
++            if !live_fbos.contains(&fbo) {
++                continue;
++            }
+             o.op(Code::BindFramebuffer, &[0x8CA9, fbo]);
+             o.op(*code, args);
+         }
+--- a/crates/vetro-gfxstream/src/tests.rs
++++ b/crates/vetro-gfxstream/src/tests.rs
+@@ -469,6 +469,166 @@
+     assert!(other.gfx.gl.log.is_empty(), "{:?}", other.gfx.gl.log);
+ }
+ 
++fn framebuffer_scene() -> (Guest, Rc<RefCell<Log>>, u32, u32) {
++    let (mut gu, log) = guest();
++    gu.color_buffer(7, formats::VIRGL_FORMAT_R8G8B8A8_UNORM, 4, 4);
++    gu.open(1, "pipe:opengles");
++    let mut calls = 0u32.to_le_bytes().to_vec();
++    calls.extend(call(rc::rcCreateContext, &[V::S(0), V::S(0), V::S(3)]));
++    gu.send(1, &calls);
++    let ctx = gu.u32(1);
++    gu.send(1, &call(rc::rcCreateWindowSurface, &[V::S(0), V::S(4), V::S(4)]));
++    let surface = gu.u32(1);
++    let mut calls = call(rc::rcSetWindowColorBuffer, &[V::S(u64::from(surface)), V::S(7)]);
++    calls.extend(call(
++        rc::rcMakeCurrent,
++        &[V::S(u64::from(ctx)), V::S(u64::from(surface)), V::S(u64::from(surface))],
++    ));
++    gu.send(1, &calls);
++    assert_eq!(gu.u32(1), 1);
++    (gu, log, ctx, surface)
++}
++
++/// A named FBO with both color and depth attachments, returning its guest
++/// name and the three host object ids needed to validate snapshot replay.
++fn attached_framebuffer(gu: &mut Guest, ctx: u32, target: u32) -> (u32, u32, u32, u32) {
++    gu.send(1, &call(g::glGenFramebuffers, &[V::S(1), V::O(4)]));
++    let framebuffer = gu.u32(1);
++    gu.send(1, &call(g::glGenTextures, &[V::S(1), V::O(4)]));
++    let texture = gu.u32(1);
++    gu.send(1, &call(g::glGenRenderbuffers, &[V::S(1), V::O(4)]));
++    let renderbuffer = gu.u32(1);
++    let mut calls = call(g::glBindFramebuffer, &[V::S(u64::from(target)), V::S(u64::from(framebuffer))]);
++    calls.extend(call(g::glBindTexture, &[V::S(0x0DE1), V::S(u64::from(texture))]));
++    calls.extend(call(g::glTexStorage2D, &[V::S(0x0DE1), V::S(1), V::S(0x8058), V::S(4), V::S(4)]));
++    calls.extend(call(
++        g::glFramebufferTexture2D,
++        &[V::S(u64::from(target)), V::S(0x8CE0), V::S(0x0DE1), V::S(u64::from(texture)), V::S(0)],
++    ));
++    calls.extend(call(g::glBindRenderbuffer, &[V::S(0x8D41), V::S(u64::from(renderbuffer))]));
++    calls.extend(call(g::glRenderbufferStorage, &[V::S(0x8D41), V::S(0x81A5), V::S(4), V::S(4)]));
++    calls.extend(call(
++        g::glFramebufferRenderbuffer,
++        &[V::S(u64::from(target)), V::S(0x8D00), V::S(0x8D41), V::S(u64::from(renderbuffer))],
++    ));
++    gu.send(1, &calls);
++    let context = &gu.gfx.gl.ctxs[&ctx];
++    let share = &gu.gfx.gl.shares[&context.share];
++    (
++        framebuffer,
++        context.fbos.get(framebuffer).unwrap(),
++        share.textures.get(texture).unwrap(),
++        share.renderbuffers.get(renderbuffer).unwrap(),
++    )
++}
++
++fn restore_graphics(gu: &mut Guest) -> (Guest, Rc<RefCell<Log>>) {
++    let mut writer = vetro_snapshot::Writer::new();
++    gu.gfx.save_state(&mut writer);
++    let (mut other, log) = guest();
++    let mut reader = vetro_snapshot::Reader::new(writer.as_bytes());
++    other.gfx.restore_state(&mut reader).unwrap();
++    reader.finish().unwrap();
++    (other, log)
++}
++
++#[test]
++fn framebuffer_deletion_removes_attachment_history_before_snapshot_replay() {
++    let (mut gu, _log, ctx, surface) = framebuffer_scene();
++    let (name, id, _, _) = attached_framebuffer(&mut gu, ctx, 0x8D40);
++    assert_eq!(gu.gfx.gl.ctxs[&ctx].fb_ops.len(), 2);
++    gu.send(1, &call(g::glDeleteFramebuffers, &[V::S(1), V::B(&name.to_le_bytes())]));
++    let context = &gu.gfx.gl.ctxs[&ctx];
++    assert!(!context.attachments.keys().any(|key| key.0 == id));
++    assert!(!context.fb_ops.keys().any(|key| key.0 == id));
++    let default = gu.gfx.gl.surfaces[&surface].fbo;
++    assert_eq!((context.state.draw_fbo, context.state.read_fbo), (default, default));
++    assert!(context.draw_default && context.read_default);
++    let (other, log) = restore_graphics(&mut gu);
++    assert!(other.gfx.gl.ctxs[&ctx].fb_ops.is_empty());
++    assert!(!ops(&log).iter().any(|(code, args)| *code == Code::BindFramebuffer && args[1] == id));
++    assert!(
++        !ops(&log)
++            .iter()
++            .any(|(code, _)| matches!(code, Code::FramebufferTexture2D | Code::FramebufferRenderbuffer))
++    );
++}
++
++#[test]
++fn legacy_deleted_framebuffer_history_is_skipped_while_live_attachments_are_restored() {
++    let (mut gu, _log, ctx, surface) = framebuffer_scene();
++    let (deleted_name, deleted, _, _) = attached_framebuffer(&mut gu, ctx, 0x8D40);
++    let old_history = gu.gfx.gl.ctxs[&ctx].fb_ops.clone();
++    gu.send(1, &call(g::glDeleteFramebuffers, &[V::S(1), V::B(&deleted_name.to_le_bytes())]));
++    let (live_name, live, color, depth) = attached_framebuffer(&mut gu, ctx, 0x8CA9);
++    // Emulate the history retained in existing snapshots by the old decoder.
++    gu.gfx.gl.ctxs.get_mut(&ctx).unwrap().fb_ops.extend(old_history);
++    let (mut other, log) = restore_graphics(&mut gu);
++    let replay = ops(&log);
++    assert!(!replay.iter().any(|(code, args)| *code == Code::BindFramebuffer && args[1] == deleted));
++    let mut draw = 0;
++    let mut attachments = Vec::new();
++    for (code, args) in &replay {
++        if *code == Code::BindFramebuffer && args[0] == 0x8CA9 {
++            draw = args[1];
++        }
++        if matches!(code, Code::FramebufferTexture2D | Code::FramebufferRenderbuffer) {
++            assert_eq!(draw, live, "attachment replay must target a created live FBO");
++            attachments.push((*code, args.clone()));
++        }
++    }
++    assert_eq!(
++        attachments,
++        vec![
++            (Code::FramebufferTexture2D, vec![0x8CA9, 0x8CE0, 0x0DE1, color, 0]),
++            (Code::FramebufferRenderbuffer, vec![0x8CA9, 0x8D00, 0x8D41, depth]),
++        ]
++    );
++    // Only DRAW was rebound to the live named object; READ still names the
++    // guest default, backed by its existing surface rather than host null.
++    let default = other.gfx.gl.surfaces[&surface].fbo;
++    let context = &other.gfx.gl.ctxs[&ctx];
++    assert_eq!((context.state.draw_fbo, context.state.read_fbo), (live, default));
++    assert!(!context.draw_default && context.read_default);
++    other.send(1, &call(g::glGetIntegerv, &[V::S(0x8CA6), V::O(4)]));
++    assert_eq!(other.u32(1), live_name);
++    other.send(1, &call(g::glGetIntegerv, &[V::S(0x8CAA), V::O(4)]));
++    assert_eq!(other.u32(1), 0);
++}
++
++#[test]
++fn snapshot_preserves_distinct_draw_read_and_default_framebuffer_bindings() {
++    let (mut gu, _log, ctx, surface) = framebuffer_scene();
++    let (draw_name, draw, _, _) = attached_framebuffer(&mut gu, ctx, 0x8CA9);
++    let (read_name, read, _, _) = attached_framebuffer(&mut gu, ctx, 0x8CA8);
++    let (mut other, log) = restore_graphics(&mut gu);
++    let default = other.gfx.gl.surfaces[&surface].fbo;
++    assert_ne!(default, 0);
++    let bindings = |gu: &Guest| {
++        let c = &gu.gfx.gl.ctxs[&ctx];
++        (c.state.draw_fbo, c.state.read_fbo, c.draw_default, c.read_default)
++    };
++    assert_eq!(bindings(&other), (draw, read, false, false));
++    other.send(1, &call(g::glGetIntegerv, &[V::S(0x8CA6), V::O(4)]));
++    assert_eq!(other.u32(1), draw_name);
++    other.send(1, &call(g::glGetIntegerv, &[V::S(0x8CAA), V::O(4)]));
++    assert_eq!(other.u32(1), read_name);
++    other.gfx.flush_ops();
++    let applied = ops(&log);
++    assert!(applied.iter().any(|(code, args)| *code == Code::BindFramebuffer && args == &[0x8CA9, draw]));
++    assert!(applied.iter().any(|(code, args)| *code == Code::BindFramebuffer && args == &[0x8CA8, read]));
++    other.send(1, &call(g::glBindFramebuffer, &[V::S(0x8CA9), V::S(0)]));
++    assert_eq!(bindings(&other), (default, read, true, false));
++    other.send(1, &call(g::glBindFramebuffer, &[V::S(0x8CA8), V::S(0)]));
++    assert_eq!(bindings(&other), (default, default, true, true));
++    other.send(1, &call(g::glBindFramebuffer, &[V::S(0x8D40), V::S(u64::from(draw_name))]));
++    assert_eq!(bindings(&other), (draw, draw, false, false));
++    other.gfx.flush_ops();
++    let applied = ops(&log);
++    assert!(applied.iter().any(|(code, args)| *code == Code::BindFramebuffer && args == &[0x8CA9, default]));
++    assert!(applied.iter().any(|(code, args)| *code == Code::BindFramebuffer && args == &[0x8CA8, default]));
++}
++
+ /// A deferred save (ADR 0046) of the renderer: the writer keeps what the
+ /// executor read back as it is, and the assembler makes of it the file a
+ /// normal save writes. `save_bytes_hint` is exactly what the save's

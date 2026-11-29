@@ -11,6 +11,8 @@
 // GetBufferSubData, GetQueryResult).
 
 import * as O from './gl-ops.mjs';
+import { normalizeShaderSource } from './shader-compat.mjs?v=net6';
+import { isIdentityTextureSwizzle } from './texture-compat.mjs?v=net6';
 
 const KIND = ['texture', 'buffer', 'framebuffer', 'renderbuffer', 'shader', 'program', 'vertexArray', 'sampler', 'query', 'transformFeedback'];
 
@@ -288,8 +290,12 @@ export class WebGlExecutor {
           case O.CopyTexImage2D: gl.copyTexImage2D(w[a], i32[a + 1], w[a + 2], i32[a + 3], i32[a + 4], i32[a + 5], i32[a + 6], i32[a + 7]); break;
           case O.CopyTexSubImage2D: gl.copyTexSubImage2D(w[a], i32[a + 1], i32[a + 2], i32[a + 3], i32[a + 4], i32[a + 5], i32[a + 6], i32[a + 7]); break;
           case O.CopyTexSubImage3D: gl.copyTexSubImage3D(w[a], i32[a + 1], i32[a + 2], i32[a + 3], i32[a + 4], i32[a + 5], i32[a + 6], i32[a + 7], i32[a + 8]); break;
-          case O.TexParameteri: gl.texParameteri(w[a], w[a + 1], i32[a + 2]); break;
-          case O.TexParameterf: gl.texParameterf(w[a], w[a + 1], f[a + 2]); break;
+          case O.TexParameteri:
+            if (!isIdentityTextureSwizzle(w[a + 1], i32[a + 2])) gl.texParameteri(w[a], w[a + 1], i32[a + 2]);
+            break;
+          case O.TexParameterf:
+            if (!isIdentityTextureSwizzle(w[a + 1], f[a + 2])) gl.texParameterf(w[a], w[a + 1], f[a + 2]);
+            break;
           case O.GenerateMipmap: gl.generateMipmap(w[a]); break;
           case O.TexStorage2D: gl.texStorage2D(w[a], i32[a + 1], w[a + 2], i32[a + 3], i32[a + 4]); break;
           case O.TexStorage3D: gl.texStorage3D(w[a], i32[a + 1], w[a + 2], i32[a + 3], i32[a + 4], i32[a + 5]); break;
@@ -304,7 +310,7 @@ export class WebGlExecutor {
           case O.ReadBuffer: gl.readBuffer(w[a]); break;
           case O.BlitFramebuffer: gl.blitFramebuffer(i32[a], i32[a + 1], i32[a + 2], i32[a + 3], i32[a + 4], i32[a + 5], i32[a + 6], i32[a + 7], w[a + 8], w[a + 9]); break;
           case O.InvalidateFramebuffer: gl.invalidateFramebuffer(w[a], Array.from(w.subarray(a + 1, i + n))); break;
-          case O.ShaderSource: gl.shaderSource(this.#obj(w[a]), text(w[a + 1], w[a + 2])); break;
+          case O.ShaderSource: gl.shaderSource(this.#obj(w[a]), normalizeShaderSource(text(w[a + 1], w[a + 2]))); break;
           case O.CompileShader: {
             const s = this.#obj(w[a]);
             gl.compileShader(s);

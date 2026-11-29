@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "observedOn": "2026-11-29",
+  "webVersion": "net6",
+  "core": {
+    "file": "wasm/vetro_wasm_gfx2.wasm",
+    "sha256": "e0ed5e91307e7c648ba0f232854192099c189e909e946de31d9de3e6a017ca1e",
+    "sourceVerification": "runtime-patches/framebuffer-replay-source-sha256.json"
+  },
+  "scope": "Shader compiler/pixel checks and framebuffer replay regressions; full game retest pending",
+  "shader": {
+    "onlyUnsignedMaskIdentityIndexChanged": true,
+    "commentsAndDirectivesPreserved": true,
+    "originalRejectedByChromium": true,
+    "normalizedCompilesAndLinks": true,
+    "syntheticInputIndex": 69,
+    "maskedIndex": 5,
+    "pixel": [
+      0,
+      255,
+      0,
+      255
+    ],
+    "webglError": 0
+  },
+  "textureSwizzle": {
+    "confirmedIdentityCallsOmitted": true,
+    "nonidentityEmulated": false,
+    "otherParametersPreserved": true
+  },
+  "framebuffers": {
+    "deletedHistoryRemoved": true,
+    "legacyStaleReplayFiltered": true,
+    "defaultMappingChanged": false,
+    "snapshotFormat": 4
+  },
+  "tests": {
+    "javascriptPassed": 101,
+    "rustGraphicsPassed": 23,
+    "chromiumCompileAndDrawPassed": true
+  },
+  "originalApkChanged": false,
+  "publishedFactoryImageChanged": false,
+  "browserRestoreVerified": false,
+  "worldRenderingVerified": false,
+  "gameJoinVerified": false,
+  "gameplayVerified": false,
+  "syntheticBackwardCompatibility": {
+    "snapshotFormat": 4,
+    "configurationHashPreserved": true,
+    "oldSnapshotRestored": true,
+    "streamedRestoreVerified": true,
+    "continuedExecutionMatched": true,
+    "scope": "public synthetic 64 MiB VM; Android image retest pending"
+  }
+}

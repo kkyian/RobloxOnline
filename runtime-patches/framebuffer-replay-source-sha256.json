@@ -1,0 +1,41 @@
+{
+  "format": 1,
+  "baseRepository": "https://github.com/1vcian/Vetro",
+  "baseCommit": "ce9f7a8f1c303ef9d4ab98e4678994559791b1d9",
+  "toolchain": "nightly-2026-09-15",
+  "basePatches": [
+    "vetro-udp.patch",
+    "vetro-uniform-blocks.patch",
+    "vetro-udp-recovery.patch"
+  ],
+  "baseWasmFile": "wasm/vetro_wasm_net2.wasm",
+  "baseWasmSha256": "dafcec975b7913c2b7a93c51328838849d8c5dc2b0c18eed841eadef4cdd18ea",
+  "patch": "vetro-framebuffer-replay.patch",
+  "patchSha256": "1e752912861981715e4359ac4c3afe8d9586abb1c5cc9e5447848fa23c58606c",
+  "files": [
+    {
+      "path": "crates/vetro-gfxstream/src/gl.rs",
+      "originalSha256": "f5c189dacaf689989b8795f5776466abe3feb4a8f0d1a2cc03ffdd76a5e0b3a8",
+      "appliedSha256": "f613aa1f738c5ca3adbf00ecde3a764bc7c51bc89d84146030b069a5c685dd4b"
+    },
+    {
+      "path": "crates/vetro-gfxstream/src/snapshot.rs",
+      "originalSha256": "bbd0f139bc9ac033918fc78b0e1cf3d6f87b9885f6416cf7e670f0ddaa8ca214",
+      "appliedSha256": "f8b25ea4303b2ee29a49a4a9fff389e3a1f93bca8d3b2f6e0b9e6a601b40394e"
+    },
+    {
+      "path": "crates/vetro-gfxstream/src/tests.rs",
+      "originalSha256": "9c205f29db6852493a3fb4881969ccdadf839755ed68593808603468a7b5c7aa",
+      "appliedSha256": "1927764cce8a7dd804d600bc5a1cf33aca297f4ff9be03464c6bfd40334f6de7"
+    }
+  ],
+  "verifiedPatchApplies": true,
+  "graphicsTestsPassed": 23,
+  "wasmFile": "wasm/vetro_wasm_gfx2.wasm",
+  "wasmSize": 3384820,
+  "wasmSha256": "e0ed5e91307e7c648ba0f232854192099c189e909e946de31d9de3e6a017ca1e",
+  "snapshotFormat": 4,
+  "serializedFieldsChanged": false,
+  "framebufferZeroMappingChanged": false,
+  "scope": "Remove deleted framebuffer attachment history and skip legacy stale history during snapshot rebuild; retain live attachments and separate DRAW/READ/default bindings."
+}
