@@ -41,12 +41,12 @@
     "guestClockVerified": true,
     "androidHttpsVerified": true,
     "browserVerification": "assets/provenance/browser-startup-verification.json",
-    "gameJoinVerification": "assets/provenance/uniform-block-binding-verification.json",
+    "gameJoinVerification": "assets/provenance/compressed-texture-verification.json",
     "udpRecoveryVerification": "assets/provenance/udp-recovery-verification.json",
     "runtimeControlsVerification": "assets/provenance/runtime-controls-verification.json",
     "previousGameJoinVerification": "assets/provenance/browser-game-join-verification.json",
-    "graphicsVerification": "assets/provenance/uniform-block-binding-verification.json",
-    "previousGraphicsVerification": "assets/provenance/graphics-compatibility-verification.json"
+    "graphicsVerification": "assets/provenance/compressed-texture-verification.json",
+    "previousGraphicsVerification": "assets/provenance/uniform-block-binding-verification.json"
   },
   "core": {
     "file": "wasm/vetro_wasm_gfx3.wasm",
@@ -61,5 +61,5 @@
       "runtime-patches/vetro-uniform-block-binding.patch"
     ]
   },
-  "webVersion": "net7"
+  "webVersion": "net8"
 }

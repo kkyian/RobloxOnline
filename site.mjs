@@ -1,5 +1,5 @@
-import { guestLaunchUrl } from './node/gateway-url.mjs?v=net7';
-import { temporarySession, TEMPORARY_SESSION_NOTICE } from './node/session-storage.mjs?v=net7';
+import { guestLaunchUrl } from './node/gateway-url.mjs?v=net8';
+import { temporarySession, TEMPORARY_SESSION_NOTICE } from './node/session-storage.mjs?v=net8';
 const $ = (id) => document.getElementById(id);
 const frame = $('android-frame');
 let packageInfo = null;

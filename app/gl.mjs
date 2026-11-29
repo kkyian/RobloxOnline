@@ -10,9 +10,9 @@
 // results that come from here are the readbacks (ReadPixels, ReadTexture,
 // GetBufferSubData, GetQueryResult).
 
-import * as O from './gl-ops.mjs?v=net7';
-import { normalizeShaderSource } from './shader-compat.mjs?v=net7';
-import { isIdentityTextureSwizzle } from './texture-compat.mjs?v=net7';
+import * as O from './gl-ops.mjs?v=net8';
+import { normalizeShaderSource } from './shader-compat.mjs?v=net8';
+import { isIdentityTextureSwizzle } from './texture-compat.mjs?v=net8';
 
 const KIND = ['texture', 'buffer', 'framebuffer', 'renderbuffer', 'shader', 'program', 'vertexArray', 'sampler', 'query', 'transformFeedback'];
 
@@ -75,6 +75,18 @@ export class WebGlExecutor {
     this.gl = gl;
     gl.getExtension('EXT_color_buffer_float');
     gl.getExtension('EXT_color_buffer_half_float');
+    // GLES compression enums are accepted by WebGL only after enabling
+    // their host extensions. Unsupported families return null.
+    for (const name of [
+      'WEBGL_compressed_texture_s3tc',
+      'WEBGL_compressed_texture_s3tc_srgb',
+      'WEBGL_compressed_texture_etc',
+      'WEBGL_compressed_texture_etc1',
+      'WEBGL_compressed_texture_astc',
+      'WEBGL_compressed_texture_pvrtc',
+      'EXT_texture_compression_bptc',
+      'EXT_texture_compression_rgtc',
+    ]) gl.getExtension(name);
     this.objs = [null];
     this.programs = new Map(); // id -> { uniforms, cache, blockCache }
     this.program = 0;

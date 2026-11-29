@@ -7,7 +7,7 @@
     "sha256": "9aad553002b0c3208ff2fb194621728832cf90e732f877b26d868cf4668aaccc",
     "sourceVerification": "runtime-patches/uniform-block-binding-source-sha256.json"
   },
-  "scope": "Uniform block identity, legacy snapshot replay, and Chromium drawing checks; fresh Android game retest pending",
+  "scope": "Uniform block identity, legacy snapshot replay and Chromium drawing checks; Android game attempt reached a world then disconnected",
   "uniformBlocks": {
     "crossStageNamesDeduplicated": true,
     "hostIndexResolvedByName": true,
@@ -52,12 +52,41 @@
     "waitForAppDraw": false,
     "duplicateRequestsCoalesced": true,
     "manifestOrAndroidResolvedLauncher": true,
-    "browserRetestVerified": false
+    "browserRetestVerified": true
   },
   "originalApkChanged": false,
   "publishedFactoryImageChanged": false,
-  "browserRestoreVerified": false,
+  "browserRestoreVerified": true,
   "worldRenderingVerified": false,
   "gameJoinVerified": false,
-  "gameplayVerified": false
+  "gameplayVerified": false,
+  "browserRestore": {
+    "temporarySession": true,
+    "downloadSeconds": 75,
+    "restoreSeconds": 20.7,
+    "adbReady": true,
+    "clockSyncReady": true,
+    "directLaunchRequested": true,
+    "launchBusyStateObserved": true,
+    "robloxStartupScreenObserved": true,
+    "gatewayConnected": true,
+    "scope": "Clean net7 factory image in a non-isolated desktop Chromium tab; game retest still in progress; no signed-in state saved or published"
+  },
+  "browserGameAttempt": {
+    "signedIn": true,
+    "launchScope": "Experience launched from an account-owned link",
+    "worldObserved": true,
+    "bidirectionalGameTrafficObserved": true,
+    "disconnectCode": 277,
+    "characterMovementVerified": false,
+    "lightingCorrect": false,
+    "jitBudgetMiBDuringAttempt": 256,
+    "jitResets": 0,
+    "gatewayLaneFailures": 0,
+    "nativeWebGlWarnings": [
+      "compressed texture format not enabled",
+      "uniform buffer too small"
+    ],
+    "causeOfDisconnectEstablished": false
+  }
 }

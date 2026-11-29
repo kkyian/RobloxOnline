@@ -82,10 +82,14 @@ owned-place link and kept bidirectional game traffic active for over three
 minutes. The world loads, but lighting renders incorrectly and character
 movement was not verified. See the [join record](assets/provenance/browser-game-join-verification.json).
 
-The current net7 build fixes shader compilation, stale framebuffer replay
-and uniform-block bindings. Its direct app launch also prevents duplicate
-requests. Graphics regressions and a real Chromium draw pass; the fresh
-Android game retest is pending. See the [current verification record](assets/provenance/uniform-block-binding-verification.json).
+The net7 test reached a world with bidirectional game traffic, but rendering
+was still incorrect and the attempt disconnected with error 277 before
+character movement was verified. See the [attempt record](assets/provenance/uniform-block-binding-verification.json).
+
+The current net8 build also enables supported compressed texture formats
+before allocating graphics resources. All 111 JavaScript tests and a real
+Chromium compressed-texture draw pass. A warm game retry is pending. See
+the [current verification record](assets/provenance/compressed-texture-verification.json).
 
 Roblox gameplay is not fully verified. The official client can reject emulators
 or devices that fail integrity checks. Preinstalling the app does not remove

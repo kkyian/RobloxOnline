@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "observedOn": "2026-11-29",
+  "webVersion": "net8",
+  "core": {
+    "file": "wasm/vetro_wasm_gfx3.wasm",
+    "sha256": "9aad553002b0c3208ff2fb194621728832cf90e732f877b26d868cf4668aaccc",
+    "size": 3384638,
+    "sourcePatch": "runtime-patches/vetro-udp.patch",
+    "sourcePatches": [
+      "runtime-patches/vetro-udp.patch",
+      "runtime-patches/vetro-uniform-blocks.patch",
+      "runtime-patches/vetro-udp-recovery.patch",
+      "runtime-patches/vetro-framebuffer-replay.patch",
+      "runtime-patches/vetro-uniform-block-binding.patch"
+    ]
+  },
+  "scope": "Compressed texture initialization and synthetic Chromium draw; warm game retry pending",
+  "compression": {
+    "standardFamiliesRequested": 8,
+    "unsupportedFamiliesOptional": true,
+    "enabledBeforeResourceCreation": true,
+    "guestCapabilitiesChanged": false,
+    "transcodingAdded": false
+  },
+  "chromiumDraw": {
+    "format": 33777,
+    "originalStorageError": 1280,
+    "originalUploadError": 1280,
+    "formatsEnabled": 59,
+    "storageError": 0,
+    "uploadError": 0,
+    "pixel": [
+      0,
+      255,
+      0,
+      255
+    ],
+    "drawError": 0
+  },
+  "tests": {
+    "javascriptPassed": 111,
+    "chromiumCompressedDrawPassed": true
+  },
+  "previousAndroidGameAttempt": "assets/provenance/uniform-block-binding-verification.json",
+  "originalApkChanged": false,
+  "publishedFactoryImageChanged": false,
+  "browserRestoreVerified": false,
+  "worldRenderingVerified": false,
+  "gameJoinVerified": false,
+  "gameplayVerified": false,
+  "developerDiagnostic": {
+    "module": "app/diagnostics/gpu-probe.mjs",
+    "invokedAutomatically": false,
+    "reportsStayInPageMemory": true,
+    "readsBufferContents": false,
+    "readsTexturePixels": false,
+    "maximumDrawSamples": 64,
+    "maximumInvalidRows": 4,
+    "maximumSeconds": 15
+  }
+}
